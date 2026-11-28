@@ -94,7 +94,8 @@ public static class EventEndpoints
                 hosts.Any(h => h.NetworkCheckedAt is not null)
                     ? hosts.Count(h => h.SshExposure is Alastor.Core.Network.SshExposureLevel.Public or Alastor.Core.Network.SshExposureLevel.PossiblyPublic && !h.SshExposureAccepted)
                     : null,
-                hosts.Any(h => h.PublicServices is not null) ? hosts.Count(h => h.PublicServices!.Count > 0) : null,
+                // Hosts that haven't reported their services yet (null) count as none, not as an error.
+                hosts.Any(h => h.PublicServices is not null) ? hosts.Count(h => h.PublicServices is { Count: > 0 }) : null,
                 hosts.Any(h => h.MalwareScannedAt is not null) ? hosts.Count(h => h.MalwareFindings > 0) : null,
                 hosts.Any(h => h.IntegrityCheckedAt is not null) ? hosts.Count(h => h.IntegrityChanges > 0) : null,
                 hosts.Any(h => h.RootkitCheckedAt is not null) ? hosts.Count(h => h.RootkitWarnings > 0) : null,

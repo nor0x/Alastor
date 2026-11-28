@@ -254,7 +254,14 @@ public sealed class ExposureApiTests : IClassFixture<ServerApiTests.Factory>
         (await admin.PutAsJsonAsync($"/api/policies/host/{resp.AgentId}", new { yaml = "network:\n  allowPublicPorts: [6379/tcp]\n" })).EnsureSuccessStatusCode();
         issues = await admin.GetFromJsonAsync<JsonElement>($"/api/issues?hostId={resp.AgentId}&rule=service.public");
         Assert.Empty(issues.GetProperty("items").EnumerateArray());
-        var overview = await admin.GetFromJsonAsync<JsonElement>("/api/overview");
+
+        // A second host that hasn't reported its services yet must not break the overview.
+        var token2 = await (await admin.PostAsJsonAsync("/api/enrollment-tokens", new { note = "n2" })).Content.ReadFromJsonAsync<JsonElement>();
+        (await _factory.CreateClient().PostAsJsonAsync("/api/agent/enroll",
+            new EnrollRequest(token2.GetProperty("secret").GetString()!, "fresh-01", "Ubuntu 24.04", "ubuntu", "24.04", "x64", "0.1.0", null))).EnsureSuccessStatusCode();
+        var overviewResponse = await admin.GetAsync("/api/overview");
+        Assert.Equal(System.Net.HttpStatusCode.OK, overviewResponse.StatusCode);
+        var overview = await overviewResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.NotEqual(JsonValueKind.Null, overview.GetProperty("hostsWithPublicServices").ValueKind);
     }
 }
