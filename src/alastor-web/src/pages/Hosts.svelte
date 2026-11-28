@@ -312,7 +312,11 @@
                 <div>
                   <a href="/hosts/{h.id}" class="name">{h.name}</a>
                   {#if h.malwareFindings}<a href="/hosts/{h.id}?tab=malware" class="pill bad" title="Infected files found by ClamAV">malware: {h.malwareFindings}</a>{/if}
-                  <div class="sysline muted small"><span>{h.osPrettyName}</span><span>{h.architecture}</span>{#if !h.isOnline}<span>offline</span>{/if}</div>
+                  <div class="sysline muted small">
+                    <span>{h.osPrettyName}</span><span>{h.architecture}</span>
+                    <span title="Agent version">agent <span class="mono">{h.agentVersion}</span>{#if agentUpdateFor(h.agentVersion)}<span class="outdated" title="This server ships {agentUpdateFor(h.agentVersion)}"> → {agentUpdateFor(h.agentVersion)}</span>{/if}</span>
+                    {#if !h.isOnline}<span>offline</span>{/if}
+                  </div>
                 </div>
               </div>
             </td>
@@ -340,9 +344,10 @@
 <style>
   .host { display: flex; align-items: flex-start; gap: var(--space-sm); min-width: 200px; }
   .host .dot { margin-top: var(--space-xs); }
+  .outdated { color: var(--warn); margin-left: var(--space-2xs); }
   .name { white-space: nowrap; font-family: var(--font-display); font-weight: 600; font-size: var(--text-lg); color: var(--text-strong); margin-right: var(--space-2xs); }
   .sysline { display: flex; flex-wrap: wrap; }
-  .sysline span + span { margin-left: var(--space-xs); padding-left: var(--space-xs); box-shadow: inset 1px 0 0 var(--border-strong); }
+  .sysline > span + span { margin-left: var(--space-xs); padding-left: var(--space-xs); box-shadow: inset 1px 0 0 var(--border-strong); }
   .sysline { flex-wrap: nowrap; white-space: nowrap; }
   .tagcell { display: flex; flex-wrap: wrap; gap: var(--space-2xs); max-width: 200px; }
   td :global(.pill) + :global(.pill) { margin-left: 0; }

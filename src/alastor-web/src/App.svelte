@@ -5,7 +5,7 @@
   import { live, startLive, stopLive } from './lib/live.svelte';
   import { refreshFleet, wireFleet } from './lib/fleet.svelte';
   import { issues, refreshIssues, wireIssues } from './lib/issues.svelte';
-  import { dismissUpdate, pendingUpdate, refreshUpdate, wireUpdate } from './lib/update.svelte';
+  import { dismissUpdate, pendingUpdate, refreshUpdate, update, wireUpdate } from './lib/update.svelte';
   import { fullDate } from './lib/format';
   import Login from './lib/Login.svelte';
   import ConfirmHost from './lib/ui/ConfirmHost.svelte';
@@ -180,7 +180,10 @@
           <span class="who">{session.me.username}{session.me.readOnly ? ' (read-only)' : ''}</span>
           <button class="btn small" onclick={logout}>Sign out</button>
         </div>
-        <div class="links"><a href="/about">About &amp; licenses</a><a href="/openapi/v1.json" target="_blank" rel="noopener">API</a></div>
+        <div class="links">
+          {#if update.status?.current}<a href="/about" class="version" title="The Alastor server version">Alastor <span class="mono">{update.status.current}</span></a>{/if}
+          <a href="/about">About &amp; licenses</a><a href="/openapi/v1.json" target="_blank" rel="noopener">API</a>
+        </div>
       </div>
     </aside>
     <main>
@@ -277,6 +280,7 @@
   .links { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-sm); }
   .links a { color: var(--muted); }
   .links a:hover { color: var(--link); }
+  .links .version { flex-basis: 100%; }
   main { width: 100%; max-width: var(--container); margin: 0 auto; padding: var(--space-xl) var(--gutter) var(--space-2xl); min-width: 0; }
   main.public { max-width: 1040px; }
   .back { margin-top: var(--space-lg); }

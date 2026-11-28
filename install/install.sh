@@ -167,6 +167,8 @@ main() {
   systemctl stop alastor-server 2>/dev/null || true
   mkdir -p "$PREFIX/agent"
   install -m 755 "$TMP/alastor-server" "$PREFIX/alastor-server"
+  # For `alastor status`, which must not run the server binary itself (versions before 0.0.5 have no `version` command).
+  "$PREFIX/alastor-server" version >"$PREFIX/VERSION" 2>/dev/null || rm -f "$PREFIX/VERSION"
   rm -f "$PREFIX"/agent/alastor-agent-* "$PREFIX/agent/SHA256SUMS" "$PREFIX/agent/VERSION"
   if ls "$TMP"/agent/alastor-agent-* >/dev/null 2>&1; then
     install -m 755 "$TMP"/agent/alastor-agent-* "$PREFIX/agent/"

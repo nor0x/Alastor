@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # alastor: start, stop and check Alastor on this machine (the server, the agent, or both).
 #
-#   alastor status                                 what runs here, whether it starts at boot, and where
+#   alastor status                                 what runs here, which version, whether it starts at boot, and where
 #   alastor start|stop|restart [server|agent]      default: everything installed on this machine
 #   alastor enable|disable [server|agent]          start now and at boot / stop now and stay off at boot
 #   alastor logs [server|agent]                    follow the journal
@@ -11,6 +11,8 @@
 set -euo pipefail
 
 SERVER_ENV=/etc/alastor/server.env
+SERVER_VERSION=/opt/alastor/VERSION
+AGENT_BIN=/usr/local/bin/alastor-agent
 AGENT_CONFIG=/etc/alastor-agent/agent.json
 # Written by the server (Settings → Server → This machine), read by alastor-control.service as root.
 CONTROL_REQUEST=/var/lib/alastor/control/request
@@ -55,18 +57,21 @@ units() {
 installed() { [ -f "/etc/systemd/system/$1.service" ]; }
 
 status() {
-  local u state boot where
+  local u state boot where version
   for u in alastor-server alastor-agent; do
     installed "$u" || continue
     state="$(systemctl is-active "$u" 2>/dev/null || true)"
     boot="$(systemctl is-enabled "$u" 2>/dev/null || true)"
-    where=""
+    where="" version=""
     if [ "$u" = alastor-server ]; then
       [ -r "$SERVER_ENV" ] && where="$(sed -n 's/^ALASTOR_PUBLICURL=//p' "$SERVER_ENV" | tail -n1)"
+      # Written by install.sh; the server binary itself is never run here (older ones would start a second server).
+      [ -r "$SERVER_VERSION" ] && version="$(head -c 32 "$SERVER_VERSION" | tr -d '\r\n')"
     else
       [ -r "$AGENT_CONFIG" ] && where="$(sed -n 's/.*"serverUrl": *"\([^"]*\)".*/reports to \1/p' "$AGENT_CONFIG" | head -n1)"
+      [ -x "$AGENT_BIN" ] && version="$(timeout 5 "$AGENT_BIN" version 2>/dev/null | head -n1 || true)"
     fi
-    printf '  %-7s %s%-9s\033[0m %-22s %s\n' "${u#alastor-}" "$(color "$state")" "${state:-unknown}" \
+    printf '  %-7s %-9s %s%-9s\033[0m %-22s %s\n' "${u#alastor-}" "${version:-?}" "$(color "$state")" "${state:-unknown}" \
       "$([ "$boot" = enabled ] && echo "starts at boot" || echo "off at boot")" "$where"
   done
   installed alastor-server || installed alastor-agent || echo "  Alastor is not installed on this machine."

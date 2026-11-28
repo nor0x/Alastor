@@ -20,6 +20,13 @@ using Alastor.Server.Services.Vulnerabilities;
 using Alastor.Server.Workers;
 using Serilog;
 
+// `alastor-server version`: the release this binary was built from ("dev" for unstamped builds); `alastor status` shows it.
+if (args is ["version", ..])
+{
+    Console.WriteLine(Alastor.Server.Services.Updates.UpdateCheckService.CurrentVersion);
+    return 0;
+}
+
 // `alastor-server healthcheck`: for container HEALTHCHECKs, where the runtime image has no curl.
 if (args is ["healthcheck", ..])
 {
