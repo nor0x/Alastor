@@ -7,7 +7,16 @@ namespace Alastor.Core.Updates;
 public sealed record PendingUpdate(string Name, string? Installed, string Candidate, string? Source, bool? Security);
 
 /// <summary>The result of installing updates.</summary>
-public sealed record UpdateApplyResult(DateTime AtUtc, bool Success, IReadOnlyList<string> Upgraded, string? Error, string LogTail);
+/// <param name="Scope"><c>security</c> (only security updates) or <c>all</c> (every pending update, "Upgrade all").</param>
+/// <param name="Removed">Packages the full upgrade's autoremove took out. Null for security installs.</param>
+public sealed record UpdateApplyResult(DateTime AtUtc, bool Success, IReadOnlyList<string> Upgraded, string? Error, string LogTail,
+    string Scope = UpdateScopes.Security, IReadOnlyList<string>? Removed = null);
+
+public static class UpdateScopes
+{
+    public const string Security = "security";
+    public const string All = "all";
+}
 
 /// <summary>Pending updates on one host, as counted by its own package manager.</summary>
 public sealed record UpdatesReport(

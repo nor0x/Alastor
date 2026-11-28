@@ -117,6 +117,22 @@ public class ScheduleTests
     }
 
     [Fact]
+    public void Upgrade_and_reboot_keys_merge_across_layers_and_validate()
+    {
+        var global = PolicyYaml.Parse("updates:\n  upgradeSchedule: \"0 4 * * 4\"\n  rebootSchedule: \"30 5 * * 4\"\n").Document!;
+        var host = PolicyYaml.Parse("updates:\n  autoremove: false\n  rebootSchedule: \"off\"\n").Document!;
+        var merged = PolicyMerger.Merge(global, host);
+        Assert.Equal("0 4 * * 4", merged.Updates!.UpgradeSchedule);
+        Assert.Equal("off", merged.Updates.RebootSchedule);
+        Assert.False(merged.Updates.Autoremove);
+        Assert.Null(global.Updates!.Autoremove); // unset means the default, true
+
+        Assert.Equal("off", ScheduleDefaults.Resolve(new PolicyDocument()).Single(x => x.Path == "updates.upgradeSchedule").Value);
+        Assert.False(PolicyYaml.Parse("updates:\n  rebootSchedule: sometimes\n").IsValid);
+        Assert.False(PolicyYaml.Parse("updates:\n  upgradeSchedule: weekly-ish\n").IsValid);
+    }
+
+    [Fact]
     public void Default_yaml_and_code_defaults_agree()
     {
         // Servers whose stored global policy predates a key fall back to ScheduleDefaults. The two must never diverge.

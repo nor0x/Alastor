@@ -137,6 +137,8 @@ public static class EventKinds
     public const string UpdatesApplied = "updates.applied";
     public const string UpdatesFailed = "updates.failed";
     public const string RebootRequired = "updates.reboot-required";
+    /// <summary>The reboot window (updates.rebootSchedule) started a reboot because the host needed one.</summary>
+    public const string RebootScheduled = "updates.reboot-scheduled";
     /// <summary>Services still run code from libraries or binaries an update replaced (needrestart, needs-restarting).</summary>
     public const string RestartRequired = "updates.restart-required";
 

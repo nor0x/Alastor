@@ -16,6 +16,9 @@ public static class PolicyMerger
             CheckSchedule = overlay.Updates?.CheckSchedule ?? baseDoc.Updates?.CheckSchedule,
             ApplySchedule = overlay.Updates?.ApplySchedule ?? baseDoc.Updates?.ApplySchedule,
             InventorySchedule = overlay.Updates?.InventorySchedule ?? baseDoc.Updates?.InventorySchedule,
+            UpgradeSchedule = overlay.Updates?.UpgradeSchedule ?? baseDoc.Updates?.UpgradeSchedule,
+            Autoremove = overlay.Updates?.Autoremove ?? baseDoc.Updates?.Autoremove,
+            RebootSchedule = overlay.Updates?.RebootSchedule ?? baseDoc.Updates?.RebootSchedule,
         },
         Vulnerabilities = Merge(baseDoc.Vulnerabilities, overlay.Vulnerabilities),
         Hardening = baseDoc.Hardening is null && overlay.Hardening is null ? null : new HardeningPolicy

@@ -111,6 +111,7 @@ public static class HostEndpoints
                 "recheck" => (AgentCommandTypes.BaselineCheck, null),
                 "check-updates" => (AgentCommandTypes.RunJob, "updates.check"),
                 "apply-updates" => (AgentCommandTypes.RunJob, "updates.apply"),
+                "upgrade-all" => (AgentCommandTypes.RunJob, Alastor.Core.Updates.UpdatesIntegration.UpgradeJob),
                 "collect-software" => (AgentCommandTypes.RunJob, Alastor.Core.Software.SoftwareIntegration.InventoryJob),
                 "scan-storage" => (AgentCommandTypes.RunJob, Alastor.Core.Storage.StorageIntegration.ScanJob),
                 "scan-ssh-keys" => (AgentCommandTypes.RunJob, Alastor.Core.Access.SshKeysIntegration.ScanJob),

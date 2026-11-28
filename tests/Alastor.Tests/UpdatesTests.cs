@@ -174,6 +174,145 @@ public class UpdatesIntegrationTests
         Assert.False(report.Success);
         Assert.Contains("Failed to download metadata", report.Error);
     }
+
+    // ---- upgrade all ----
+
+    private const string AptFullUpgrade = "apt-get full-upgrade -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
+    private const string AptAutoremove = "apt-get autoremove -y -q -o DPkg::Lock::Timeout=300";
+
+    /// <summary>A host running 6.8.0-45 whose full upgrade installs the four fixture updates and whose autoremove takes the old 6.8.0-40 kernel.</summary>
+    private void SetUpFullUpgrade(string? extraSimulation = null)
+    {
+        _fs.Files["/proc/sys/kernel/osrelease"] = "6.8.0-45-generic\n";
+        _runner.On("apt-get -s -o Debug::NoLocking=1 full-upgrade", () => new CommandResult(0, _simulation + (extraSimulation ?? ""), ""))
+            .On(AptFullUpgrade, () => { _simulation = ""; return new CommandResult(0, "Setting up gpgv (2.4.8-4ubuntu3.1) ...", ""); })
+            .On("apt-get -s -o Debug::NoLocking=1 autoremove", Fixture.Read("storage/apt-get-s-autoremove.ubuntu2404.txt"))
+            .On(AptAutoremove, "Removing python3-netifaces (0.11.0-2build3) ...");
+    }
+
+    [Fact]
+    public async Task Upgrade_all_runs_full_upgrade_then_autoremove_and_rechecks()
+    {
+        SetUpFullUpgrade();
+        var u = Integration();
+        await u.CheckAsync(default);
+        await Drain(u);
+        _runner.Calls.Clear();
+
+        var report = await u.UpgradeAllAsync(autoremove: true, default);
+
+        Assert.True(report.Success, report.Error);
+        Assert.Equal(UpdatesIntegration.UpgradeJob, report.JobId);
+        var steps = _runner.Calls.Where(c => c.StartsWith("apt-get", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["apt-get update -q -o DPkg::Lock::Timeout=300", "apt-get -s -o Debug::NoLocking=1 full-upgrade", AptFullUpgrade,
+            "apt-get -s -o Debug::NoLocking=1 autoremove", AptAutoremove, "apt-get -s -o Debug::NoLocking=1 dist-upgrade"], steps);
+        Assert.DoesNotContain(_runner.Calls, c => c.StartsWith("unattended-upgrade", StringComparison.Ordinal));
+
+        var apply = report.Updates!.LastApply!;
+        Assert.Equal(UpdateScopes.All, apply.Scope);
+        Assert.Equal(["libaudit-common", "libaudit1", "rust-coreutils", "gpgv"], apply.Upgraded);
+        Assert.Equal(5, apply.Removed!.Count);
+        Assert.Contains("linux-image-6.8.0-40-generic", apply.Removed);
+        Assert.Contains("$ " + AptFullUpgrade, apply.LogTail);
+        Assert.Equal(0, report.Updates.Pending);
+        Assert.Contains(await Drain(u), e => e.Kind == EventKinds.UpdatesApplied && e.Message.StartsWith("Installed 4 updates (all packages)", StringComparison.Ordinal)
+            && e.Message.Contains("Removed 5 unneeded packages", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Upgrade_all_refuses_when_the_dry_run_removes_a_protected_package()
+    {
+        SetUpFullUpgrade("\nRemv openssh-server [1:9.6p1-3ubuntu13.5]\n");
+        var u = Integration();
+        await u.CheckAsync(default);
+        await Drain(u);
+
+        var report = await u.UpgradeAllAsync(autoremove: true, default);
+
+        Assert.False(report.Success);
+        Assert.Contains("openssh-server", report.Error);
+        Assert.Contains("sudo apt-get full-upgrade", report.Error);
+        Assert.DoesNotContain(AptFullUpgrade, _runner.Calls);
+        Assert.Equal(4, report.Updates!.Pending);
+        Assert.Contains(await Drain(u), e => e.Kind == EventKinds.UpdatesFailed && e.Message.StartsWith("Installing all updates failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Autoremove_is_skipped_when_off_or_when_it_would_take_the_running_kernel()
+    {
+        SetUpFullUpgrade();
+        var off = await Integration().UpgradeAllAsync(autoremove: false, default);
+        Assert.True(off.Success);
+        Assert.DoesNotContain(_runner.Calls, c => c.Contains("autoremove", StringComparison.Ordinal));
+        Assert.Empty(off.Updates!.LastApply!.Removed!);
+
+        // Still booted into the kernel autoremove wants to remove: keep it, and say so.
+        _simulation = Fixture.Read("updates/apt-get-s-dist-upgrade.ubuntu.txt");
+        _fs.Files["/proc/sys/kernel/osrelease"] = "6.8.0-40-generic\n";
+        var u = Integration();
+        var kept = await u.UpgradeAllAsync(autoremove: true, default);
+        Assert.True(kept.Success);
+        Assert.DoesNotContain(AptAutoremove, _runner.Calls);
+        Assert.Contains("Skipped autoremove", kept.Updates!.LastApply!.LogTail);
+        Assert.Contains(await Drain(u), e => e.Kind == EventKinds.UpdatesApplied && e.Message.Contains("Skipped autoremove", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Upgrade_all_on_dnf_and_apk_uses_their_own_commands()
+    {
+        _runner.On("dnf --assumeno --refresh upgrade", "Upgrading:\n openssl-libs x86_64 1:3.2.2-6.el9_5 baseos 2.3 M\n\nTransaction Summary\n", exitCode: 1)
+            .On("dnf -y -q upgrade", "")
+            .On("dnf --assumeno autoremove", "Nothing to do.\n", exitCode: 1)
+            .On("dnf -q check-update", "", exitCode: 0)
+            .On("dnf -q check-update --security", "", exitCode: 0);
+        var dnf = await Integration(Rocky).UpgradeAllAsync(autoremove: true, default);
+        Assert.True(dnf.Success, dnf.Error);
+        Assert.Equal(["openssl-libs"], dnf.Updates!.LastApply!.Upgraded);
+        Assert.DoesNotContain("dnf -y -q autoremove", _runner.Calls);
+
+        var alpine = new OsInfo("alpine", "3.22", "Alpine 3.22", DistroFamily.Alpine, "x64");
+        _runner.Installed.Add("apk");
+        _runner.On("apk update -q", "")
+            .On("apk upgrade --simulate", "(1/1) Upgrading busybox (1.37.0-r18 -> 1.37.0-r19)\n")
+            .On("apk upgrade -q", "")
+            .On("apk list --upgradable", "");
+        var apk = await Integration(alpine).UpgradeAllAsync(autoremove: true, default);
+        Assert.True(apk.Success, apk.Error);
+        Assert.Equal(["busybox"], apk.Updates!.LastApply!.Upgraded);
+    }
+
+    // ---- reboot window ----
+
+    [Fact]
+    public async Task Reboot_window_reboots_only_when_a_reboot_is_required()
+    {
+        _runner.Installed.Add("shutdown");
+        _runner.On("shutdown -r +1 Alastor: scheduled reboot to finish installing updates", "");
+        var u = Integration();
+
+        var idle = await u.RebootIfRequiredAsync(default);
+        Assert.True(idle.Success);
+        Assert.DoesNotContain(_runner.Calls, c => c.StartsWith("shutdown", StringComparison.Ordinal));
+        Assert.Null(_state.Get(UpdatesIntegration.RebootPendingState));
+
+        _fs.Files[UpdatesIntegration.RebootRequiredFile] = "*** System restart required ***\n";
+        _fs.Files[UpdatesIntegration.RebootRequiredFile + ".pkgs"] = "linux-image-6.17.0-5-generic\n";
+        var rebooting = await u.RebootIfRequiredAsync(default);
+        Assert.True(rebooting.Success);
+        Assert.Equal(UpdatesIntegration.RebootJob, rebooting.JobId);
+        Assert.Contains("shutdown -r +1 Alastor: scheduled reboot to finish installing updates", _runner.Calls);
+        Assert.Equal("true", _state.Get(UpdatesIntegration.RebootPendingState));
+        Assert.Contains(await Drain(u), e => e.Kind == EventKinds.RebootScheduled && e.Message.Contains("linux-image-6.17.0-5-generic", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Apply_results_from_older_agents_default_to_security_scope()
+    {
+        var old = JsonSerializer.Deserialize("{\"atUtc\":\"2026-11-01T04:00:00Z\",\"success\":true,\"upgraded\":[\"gpgv\"],\"error\":null,\"logTail\":\"\"}",
+            AgentJsonContext.Default.UpdateApplyResult)!;
+        Assert.Equal(UpdateScopes.Security, old.Scope);
+        Assert.Null(old.Removed);
+    }
 }
 
 [Collection(ServerHostCollection.Name)]
@@ -217,10 +356,16 @@ public sealed class UpdatesApiTests : IClassFixture<ServerApiTests.Factory>
         var fleet = await admin.GetFromJsonAsync<JsonElement>("/api/updates", Json);
         Assert.Contains(fleet.EnumerateArray(), r => r.GetProperty("name").GetString() == "db-01" && r.GetProperty("security").GetInt32() == 1);
 
+        Assert.Equal("sudo apt-get update && sudo apt-get full-upgrade && sudo apt-get autoremove", detail.GetProperty("upgradeCommand").GetString());
+        Assert.Contains(detail.GetProperty("schedules").EnumerateArray(), s => s.GetProperty("key").GetString() == "updates.rebootSchedule" && s.GetProperty("value").GetString() == "off");
+
         Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync("/api/updates/apply", new { hostIds = new[] { resp.AgentId } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync("/api/updates/apply", new { hostIds = new[] { resp.AgentId }, mode = "all" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/updates/apply", new { hostIds = new[] { resp.AgentId }, mode = "everything" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync($"/api/hosts/{resp.AgentId}/actions/upgrade-all", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync($"/api/hosts/{resp.AgentId}/actions/check-updates", null)).StatusCode);
         var commands = await agent.GetFromJsonAsync<List<AgentCommand>>("/api/agent/commands", Json);
-        Assert.Equal(["updates.apply", "updates.check"], commands!.Where(c => c.Type == AgentCommandTypes.RunJob).Select(c => c.Payload["job"]));
+        Assert.Equal(["updates.apply", "updates.upgrade", "updates.upgrade", "updates.check"], commands!.Where(c => c.Type == AgentCommandTypes.RunJob).Select(c => c.Payload["job"]));
 
         // A failed check keeps the last list and records the error.
         var failed = new AgentReport(UpdatesIntegration.CheckJob, now, now, false, "apt-get update failed: E: Could not get lock") { Updates = report.Updates };

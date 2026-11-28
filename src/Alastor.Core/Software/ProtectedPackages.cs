@@ -31,4 +31,18 @@ public static class ProtectedPackages
         var bare = name.Split(':')[0];
         return Names.Contains(bare) || Prefixes.Any(p => bare.StartsWith(p, StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Which of the packages a bulk change (autoremove, a full upgrade) would remove must stay. Old versioned kernels may go
+    /// (that's much of what autoremove frees), but never the running one, nor any other protected package.
+    /// </summary>
+    /// <param name="runningKernel">From <c>/proc/sys/kernel/osrelease</c>, e.g. <c>6.8.0-45-generic</c>; empty if unknown.</param>
+    public static List<string> BlockedRemovals(IEnumerable<string> names, string runningKernel) =>
+        names.Where(n => IsVersionedKernel(n) ? runningKernel.Length > 0 && n.Contains(runningKernel, StringComparison.Ordinal) : IsProtected(n))
+            .Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>A kernel package for one specific version (linux-image-6.8.0-45-generic, kernel-core-6.11.4-…), not the meta package that pulls in new ones.</summary>
+    public static bool IsVersionedKernel(string name) =>
+        new[] { "linux-image-", "linux-modules-", "linux-headers-", "kernel-core-", "kernel-modules-", "kernel-" }
+            .Any(p => name.StartsWith(p, StringComparison.Ordinal) && name.Length > p.Length && char.IsAsciiDigit(name[p.Length]));
 }

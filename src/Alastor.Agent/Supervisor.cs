@@ -66,9 +66,9 @@ public sealed class Supervisor(
     private readonly ConcurrentDictionary<string, bool> _runningJobs = new();
 
     private const string StateRebootCommand = "agent.rebootCommand";
-    private const string StateRebootPending = "agent.rebootPending";
+    private const string StateRebootPending = Alastor.Core.Updates.UpdatesIntegration.RebootPendingState;
 
-    /// <summary>Set on the first start after a dashboard reboot: the update check runs again so "reboot required" clears.</summary>
+    /// <summary>Set on the first start after a dashboard or reboot-window reboot: the update check runs again so "reboot required" clears.</summary>
     private bool _recheckAfterReboot;
 
     /// <summary>Called by the SignalR listener. Wakes the main loop without waiting for the next interval.</summary>
@@ -612,6 +612,10 @@ public sealed class Supervisor(
             _pendingReports.Enqueue(report);
             while (_pendingReports.Count > 20 && _pendingReports.TryDequeue(out _)) { }
             _jobRequests.Writer.TryWrite(""); // deliver the report now instead of at the next 30 s tick
+            // Installing updates changed the package set: refresh the inventory and the CVE scan (the update check ran inside the job).
+            if (report.Success && job.Id is Alastor.Core.Updates.UpdatesIntegration.ApplyJob or Alastor.Core.Updates.UpdatesIntegration.UpgradeJob)
+                foreach (var next in AllJobs().Where(j => j.Id is SoftwareIntegration.InventoryJob or Alastor.Core.Vulnerabilities.VulnerabilityIntegration.ScanJob))
+                    _jobRequests.Writer.TryWrite(next.Id);
             Wake("report"); // fresh tool details (pending counts) with the next heartbeat
         }
         finally

@@ -14,10 +14,17 @@
 
   let data = $state<HostUpdates | null>(null);
   let error = $state('');
-  let busy = $state<'' | 'check' | 'apply'>('');
+  let busy = $state<'' | 'check' | 'apply' | 'upgrade'>('');
   let showAll = $state(false);
-  let scheduleDraft = $state('');
-  let savingSchedule = $state(false);
+  let drafts = $state<Record<string, string>>({});
+  let savingKey = $state('');
+
+  // The three automatic actions, each its own policy schedule; see the recommended strategy in docs/features.md.
+  const autoKeys = [
+    { key: 'updates.applySchedule', label: 'Security updates', placeholder: 'off, every 1d or "0 4 * * *"' },
+    { key: 'updates.upgradeSchedule', label: 'All updates', placeholder: 'off or "0 4 * * 4"' },
+    { key: 'updates.rebootSchedule', label: 'Reboot window', placeholder: 'off or "30 5 * * 4"' },
+  ] as const;
 
   async function load() {
     try {
@@ -25,7 +32,7 @@
       data = await api<HostUpdates>(`/api/hosts/${hostId}/updates`);
       error = '';
       if (busy && data.checkedAt !== prev) busy = '';
-      scheduleDraft = data.schedules.find((s) => s.key === 'updates.applySchedule')?.value ?? 'off';
+      drafts = Object.fromEntries(autoKeys.map((k) => [k.key, data!.schedules.find((s) => s.key === k.key)?.value ?? 'off']));
     } catch (e) {
       error = errorText(e);
     }
@@ -50,10 +57,15 @@
   const security = $derived(sorted.filter((p) => p.security === true));
   const visible = $derived(showAll || sorted.length <= 15 ? sorted : sorted.slice(0, Math.max(15, security.length)));
   const schedule = (key: string) => data?.schedules.find((s) => s.key === key);
+  const isOn = (key: string) => (schedule(key)?.value ?? 'off') !== 'off';
   const applySchedule = $derived(schedule('updates.applySchedule'));
-  const autoApply = $derived(applySchedule !== undefined && applySchedule.value !== 'off');
+  const upgradeSchedule = $derived(schedule('updates.upgradeSchedule'));
+  const rebootSchedule = $derived(schedule('updates.rebootSchedule'));
+  const anyAuto = $derived(autoKeys.some((k) => isOn(k.key)));
 
-  async function run(action: 'check' | 'apply') {
+  const actionPath = { check: 'check-updates', apply: 'apply-updates', upgrade: 'upgrade-all' } as const;
+
+  async function run(action: 'check' | 'apply' | 'upgrade') {
     if (action === 'apply') {
       const what = unknownSecurity ? 'all pending updates (Alpine can\'t tell security updates apart)' : 'the pending security updates';
       const ok = await confirm('Install updates now?',
@@ -61,8 +73,15 @@
         { confirmLabel: 'Install now' });
       if (!ok) return;
     }
+    if (action === 'upgrade') {
+      const ok = await confirm(`Upgrade all ${report?.pending ?? ''} packages now?`,
+        `The agent runs ${data?.upgradeCommand ? `"${data.upgradeCommand}"` : 'a full upgrade with the host\'s own package manager'}, non-interactively and keeping locally changed config files. ` +
+        `It stops if the dry run would remove a protected package (SSH, the kernel you're running, the package manager). Services may restart; this never reboots the host.`,
+        { confirmLabel: 'Upgrade all' });
+      if (!ok) return;
+    }
     try {
-      await api<Command>(`/api/hosts/${hostId}/actions/${action === 'check' ? 'check-updates' : 'apply-updates'}`, { method: 'POST' });
+      await api<Command>(`/api/hosts/${hostId}/actions/${actionPath[action]}`, { method: 'POST' });
       busy = action;
       toast(!isOnline ? 'The host is offline; it runs this when the agent reconnects.'
         : action === 'check' ? 'Check queued. Refreshing the package lists can take a minute.' : 'Install queued. This page updates when the agent reports back.');
@@ -72,17 +91,17 @@
     }
   }
 
-  async function saveSchedule(value: string | undefined) {
-    savingSchedule = true;
+  async function saveSchedule(key: string, label: string, value: string | undefined) {
+    savingKey = key;
     try {
-      await setLayerKey({ scope: 'host', id: hostId }, ['updates', 'applySchedule'], value, value === undefined
-        ? 'Updates: inherit the automatic install schedule' : `Updates: automatic installs "${value}"`);
+      await setLayerKey({ scope: 'host', id: hostId }, key.split('.'), value, value === undefined
+        ? `Updates: inherit the ${label.toLowerCase()} schedule` : `Updates: ${label.toLowerCase()} "${value}"`);
       toast(value === undefined ? 'This host now inherits the schedule from its group or the global policy.' : 'Saved for this host.');
       await load();
     } catch (e) {
       toast(errorText(e), 'error');
     } finally {
-      savingSchedule = false;
+      savingKey = '';
     }
   }
 
@@ -112,6 +131,12 @@
         <span class="keys">
           {#if canWrite()}
             <button class="btn small" onclick={() => run('check')} disabled={!!busy}>{busy === 'check' ? 'Checking…' : 'Check now'}</button>
+            {#if !unknownSecurity}<!-- On Alpine every update counts, so the primary button already upgrades everything. -->
+              <button class="btn small" onclick={() => run('upgrade')} disabled={!!busy || !report || report.pending === 0}
+                title={data.upgradeCommand ?? 'Install every pending update, then remove unneeded packages'}>
+                {busy === 'upgrade' ? 'Upgrading…' : 'Upgrade all'}
+              </button>
+            {/if}
             <button class="btn small primary" onclick={() => run('apply')} disabled={!!busy || !report || (report.security ?? report.pending) === 0}>
               {busy === 'apply' ? 'Installing…' : unknownSecurity ? 'Install updates now' : 'Install security updates now'}
             </button>
@@ -132,7 +157,8 @@
         <Icon name="alert" />
         <p>
           <strong>This host needs a reboot</strong> to finish installing{report.rebootPackages.length ? `: ${report.rebootPackages.join(', ')}` : ' updates'}.
-          Until then the old kernel or libraries keep running. Alastor never reboots hosts; schedule a reboot when it suits you.
+          Until then the old kernel or libraries keep running.
+          {#if rebootSchedule && rebootSchedule.value !== 'off'}The reboot window (<code>{rebootSchedule.value}</code>) reboots it if it still needs one then.{:else}Alastor only reboots on its own in a reboot window; set one below, or reboot when it suits you.{/if}
           {#if report.expectedKernel}Running kernel <span class="mono">{report.runningKernel}</span>, installed <span class="mono">{report.expectedKernel}</span>.{/if}
         </p>
       </div>
@@ -202,7 +228,10 @@
           </header>
           <div class="pad stack-sm">
             {#if a.success}
-              <p><span class="pill ok">succeeded</span> {a.upgraded.length ? `${a.upgraded.length} package${a.upgraded.length === 1 ? '' : 's'} upgraded: ` : 'Nothing needed installing.'}<span class="mono small">{a.upgraded.join(', ')}</span></p>
+              <p><span class="pill ok">succeeded</span> <span class="pill">{a.scope === 'all' ? 'all updates' : 'security updates'}</span> {a.upgraded.length ? `${a.upgraded.length} package${a.upgraded.length === 1 ? '' : 's'} upgraded: ` : 'Nothing needed installing.'}<span class="mono small">{a.upgraded.join(', ')}</span></p>
+              {#if a.removed?.length}
+                <p class="small">Removed {a.removed.length} unneeded package{a.removed.length === 1 ? '' : 's'}: <span class="mono">{a.removed.join(', ')}</span></p>
+              {/if}
             {:else}
               <p><span class="pill bad">failed</span> <span class="mono small">{a.error}</span></p>
             {/if}
@@ -218,24 +247,33 @@
     {/if}
 
     <section class="card">
-      <header><h2>Automatic installs</h2><span class="hint">{autoApply ? 'on' : 'off'}</span></header>
+      <header><h2>Automatic installs</h2><span class="hint">{anyAuto ? 'on' : 'off'}</span></header>
       <div class="pad stack-sm">
-        <p class="muted small">
-          {#if autoApply}
-            The agent installs security updates on <code>{applySchedule?.value}</code>{applySchedule?.isDefault ? ' (inherited)' : ''}, with the host's own package manager.
-          {:else}
-            Off: the agent only reports pending updates, and you install them with the button above.
-          {/if}
-          Checks run on <code>{schedule('updates.checkSchedule')?.value}</code>.
-        </p>
+        <ul class="auto small">
+          <li>
+            <strong>Security updates:</strong>
+            {#if isOn('updates.applySchedule')}installed on <code>{applySchedule?.value}</code>{applySchedule?.isDefault ? ' (inherited)' : ''}.{:else}off; install them with the button above.{/if}
+          </li>
+          <li>
+            <strong>All updates:</strong>
+            {#if isOn('updates.upgradeSchedule')}every pending update on <code>{upgradeSchedule?.value}</code>{upgradeSchedule?.isDefault ? ' (inherited)' : ''}{data.autoremove ? ', then unneeded packages are removed' : ''}.{:else}off; use "Upgrade all".{/if}
+          </li>
+          <li>
+            <strong>Reboot window:</strong>
+            {#if isOn('updates.rebootSchedule')}on <code>{rebootSchedule?.value}</code>{rebootSchedule?.isDefault ? ' (inherited)' : ''} the host reboots, only if it reports that it needs to.{:else}off; Alastor never reboots this host by itself.{/if}
+          </li>
+        </ul>
+        <p class="muted small">Checks run on <code>{schedule('updates.checkSchedule')?.value}</code>. A good default: security updates daily, all updates weekly with a canary group a few days ahead of the rest, and a reboot window shortly after.</p>
         {#if canWrite()}
-          <form class="sched" onsubmit={(e) => { e.preventDefault(); saveSchedule(scheduleDraft.trim() || 'off'); }}>
-            <label for="apply-sched" class="label">Schedule for this host</label>
-            <input id="apply-sched" class="field mono" bind:value={scheduleDraft} placeholder={'off, every 12h or "0 4 * * *"'} />
-            <button class="btn small" type="submit" disabled={savingSchedule}>Save</button>
-            <button class="btn ghost small" type="button" disabled={savingSchedule} onclick={() => saveSchedule(undefined)}>Inherit</button>
-          </form>
-          <p class="muted small">Use <code>off</code>, an interval like <code>every 12h</code>, or a cron expression like <code>0 4 * * *</code> (host local time). Set it for many hosts in the group or global policy.</p>
+          {#each autoKeys as k (k.key)}
+            <form class="sched" onsubmit={(e) => { e.preventDefault(); saveSchedule(k.key, k.label, (drafts[k.key] ?? '').trim() || 'off'); }}>
+              <label for="sched-{k.key}" class="label">{k.label}</label>
+              <input id="sched-{k.key}" class="field mono" bind:value={drafts[k.key]} placeholder={k.placeholder} />
+              <button class="btn small" type="submit" disabled={!!savingKey}>Save</button>
+              <button class="btn ghost small" type="button" disabled={!!savingKey} onclick={() => saveSchedule(k.key, k.label, undefined)}>Inherit</button>
+            </form>
+          {/each}
+          <p class="muted small">Use <code>off</code>, an interval like <code>every 12h</code>, or a cron expression like <code>0 4 * * *</code> (host local time). Set them for many hosts in the group or global policy.</p>
         {/if}
       </div>
     </section>
@@ -279,6 +317,7 @@
   .output[open] > summary { margin-bottom: var(--space-xs); }
   .log { max-height: 320px; }
   .sched { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
-  .sched .label { margin-right: var(--space-2xs); }
+  .sched .label { margin-right: var(--space-2xs); min-width: 120px; }
+  .auto { margin: 0; padding-left: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-3xs); }
   .sched .field { flex: 1; min-width: 180px; max-width: 280px; font-size: var(--text-code); }
 </style>

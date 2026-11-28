@@ -51,6 +51,9 @@ updates:
   checkSchedule: every 6h    # count pending security updates
   applySchedule: "off"       # auto-install security updates, e.g. "0 4 * * *"; "off" = report only + "Apply now"
   inventorySchedule: every 6h # list installed packages and versions (Software tab); also after every upgrade/uninstall
+  upgradeSchedule: "off"     # install ALL pending updates (apt full-upgrade / dnf upgrade / apk upgrade), e.g. weekly "0 4 * * 4"
+  autoremove: true           # with a full upgrade, also remove packages nothing needs any more (apt/dnf autoremove)
+  rebootSchedule: "off"      # reboot window, e.g. "30 5 * * 4": reboots then only if the host reports a reboot is required
 
 vulnerabilities:
   scanSchedule: "0 3 * * *"  # Trivy/Grype package scan, nightly

@@ -17,7 +17,7 @@
   import { clock } from '../lib/ui/clock.svelte';
   import Time from '../lib/ui/Time.svelte';
 
-  type Filter = '' | 'online' | 'offline' | 'problems' | 'pending' | 'baseline' | 'updates' | 'reboot' | 'cves';
+  type Filter = '' | 'online' | 'offline' | 'problems' | 'pending' | 'baseline' | 'updates' | 'anyUpdates' | 'reboot' | 'cves';
   type View = 'table' | 'grid';
 
   const params = new URLSearchParams(route.search);
@@ -61,6 +61,7 @@
         case 'pending': return h.policySync !== 'in-sync';
         case 'baseline': return h.baselineFailing > 0;
         case 'updates': return (h.securityUpdates ?? h.pendingUpdates ?? 0) > 0;
+        case 'anyUpdates': return (h.pendingUpdates ?? 0) > 0;
         case 'reboot': return h.rebootRequired;
         case 'cves': return (h.vulnCritical ?? 0) + (h.vulnHigh ?? 0) > 0;
         default: return true;
@@ -68,14 +69,20 @@
     }),
   );
 
-  async function installShown() {
+  async function installShown(mode: 'security' | 'all') {
     const ids = shown.map((h) => h.id);
-    const ok = await confirm(`Install security updates on ${ids.length} host${ids.length === 1 ? '' : 's'}?`,
-      'Each agent installs its pending security updates with its own package manager (on Alpine: all pending updates). Services may restart; hosts are never rebooted.',
-      { confirmLabel: 'Install now' });
+    const n = `${ids.length} host${ids.length === 1 ? '' : 's'}`;
+    const ok = mode === 'security'
+      ? await confirm(`Install security updates on ${n}?`,
+        'Each agent installs its pending security updates with its own package manager (on Alpine: all pending updates). Services may restart; hosts are never rebooted.',
+        { confirmLabel: 'Install now' })
+      : await confirm(`Upgrade all packages on ${n}?`,
+        'Each agent installs every pending update (apt full-upgrade, dnf upgrade, apk upgrade), then removes unneeded packages unless updates.autoremove is off. ' +
+        'A host stops if its dry run would remove a protected package. Services may restart; hosts are never rebooted. Agents older than this server report "Unknown job".',
+        { confirmLabel: 'Upgrade all' });
     if (!ok) return;
     try {
-      await api('/api/updates/apply', { method: 'POST', body: JSON.stringify({ hostIds: ids }) });
+      await api('/api/updates/apply', { method: 'POST', body: JSON.stringify({ hostIds: ids, mode }) });
       toast(`Queued on ${ids.length} host${ids.length === 1 ? '' : 's'}. Offline hosts install when they reconnect.`);
     } catch (e) {
       toast(errorText(e), 'error');
@@ -103,11 +110,15 @@
     <option value="pending">Policy not applied</option>
     <option value="baseline">Failing baseline checks</option>
     <option value="updates">Security updates pending</option>
+    <option value="anyUpdates">Any updates pending</option>
     <option value="reboot">Reboot required</option>
     <option value="cves">Critical or high CVEs</option>
   </select>
-  {#if filter === 'updates' && shown.length && canWrite()}
-    <button class="btn primary" onclick={installShown}>Install on {shown.length} host{shown.length === 1 ? '' : 's'}</button>
+  {#if (filter === 'updates' || filter === 'anyUpdates') && shown.length && canWrite()}
+    {#if filter === 'updates'}
+      <button class="btn primary" onclick={() => installShown('security')}>Install on {shown.length} host{shown.length === 1 ? '' : 's'}</button>
+    {/if}
+    <button class="btn" class:primary={filter === 'anyUpdates'} onclick={() => installShown('all')}>Upgrade all on {shown.length} host{shown.length === 1 ? '' : 's'}</button>
   {/if}
   <select class="field" bind:value={group} aria-label="Group">
     <option value="">All groups</option>

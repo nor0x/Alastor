@@ -244,6 +244,8 @@ times, so the editor can show `0 4 * * 1-5` as "Mon 04:00, Tue 04:00, …".
 | `baseline.checkSchedule` | `every 1h` | ≥1m | security baseline checks; also run at agent start, after policy changes, and on "Re-check now" |
 | `updates.checkSchedule` | `every 6h` | ≥1m | refresh package lists and count pending (security) updates; also at agent start and on "Check now" |
 | `updates.applySchedule` | `off` | ≥1m | install security updates automatically, e.g. `0 4 * * *`; `off` = report only plus "Install now" |
+| `updates.upgradeSchedule` | `off` | ≥1m | install every pending update ("Upgrade all"), then autoremove unless `updates.autoremove: false`; e.g. `0 4 * * 4` |
+| `updates.rebootSchedule` | `off` | ≥1m | reboot window: reboot at this time only if the host reports a reboot is required |
 | `storage.scanSchedule` | `every 12h` | ≥1m | disk usage scan (§5c-2); also at agent start and after every cleanup |
 | `updates.inventorySchedule` | `every 6h` | ≥1m | software inventory (§5c-1); also at agent start, after every upgrade or uninstall, and on "Refresh inventory" |
 | `vulnerabilities.scanSchedule` | `0 3 * * *` | ≥1m | Trivy/Grype scan of installed packages; also at agent start and on "Scan now" |
@@ -385,6 +387,17 @@ server is unreachable. The server stores the latest report per host and kind, pl
   Installing never reboots. The agent reports `updates.reboot-required` once, and the dashboard shows it with a
   Reboot button: the `reboot` command runs `shutdown -r +1` (acknowledged before the host goes down, cancellable with
   `shutdown -c`, a redelivered copy is ignored), and the first start afterwards re-runs `updates.check`.
+* **Upgrade all (`updates.upgrade`)**, on `updates.upgradeSchedule` or "Upgrade all" (per host, or `POST /api/updates/apply`
+  with `mode: "all"` for many): refresh (`apt-get update`, `apk update`; dnf refreshes in its dry run), dry run
+  (`apt-get -s full-upgrade`, `dnf --assumeno --refresh upgrade`, `apk upgrade --simulate`), then
+  `apt-get full-upgrade -y` (keeping existing config files), `dnf upgrade -y` or `apk upgrade`. With
+  `updates.autoremove` (default true) a dry-run `autoremove` follows and then the real one (apt and dnf; apk removes
+  orphans by itself). A dry run that would remove a protected package (`ProtectedPackages`: SSH, the package manager,
+  init, the running kernel; older versioned kernels may go) refuses the upgrade, or skips just the autoremove. The
+  result is `lastApply` with `scope: "all"` and `removed`; afterwards the inventory and the CVE scan run again.
+* **Reboot window (`updates.reboot`)**, on `updates.rebootSchedule`: waits for any running install, re-checks without
+  refreshing, and only if a reboot is required runs `shutdown -r +1` (as the Reboot button does) and raises
+  `updates.reboot-scheduled`. The first start afterwards re-runs `updates.check`.
 * **Services to restart.** After every check and install, `needrestart -b -r l` (batch output, list mode: it never
   restarts anything) on Debian/Ubuntu, or `needs-restarting -s` on the RHEL family, lists the services still running
   code from libraries or binaries an update replaced. needrestart is adopted, never installed: installing it changes how

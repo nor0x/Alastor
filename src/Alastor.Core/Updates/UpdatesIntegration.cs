@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Alastor.Core.Contracts;
@@ -7,6 +8,7 @@ using Alastor.Core.Events;
 using Alastor.Core.Integrations;
 using Alastor.Core.Platform;
 using Alastor.Core.Policy;
+using Alastor.Core.Software;
 
 namespace Alastor.Core.Updates;
 
@@ -22,6 +24,9 @@ namespace Alastor.Core.Updates;
 /// After every check and install, services still running replaced code are listed with needrestart (<c>needrestart -b -r l</c>,
 /// list only; adopted, never installed, because installing it changes how apt restarts services) or dnf's
 /// <c>needs-restarting -s</c>.
+/// "Upgrade all" (<see cref="UpgradeJob"/>) installs every pending update instead: <c>apt-get full-upgrade</c>,
+/// <c>dnf upgrade</c> or <c>apk upgrade</c>, then autoremove, each simulated first and refused if it would remove a
+/// protected package. The reboot window (<see cref="RebootJob"/>) reboots only a host that reports it needs one.
 /// The agent manages no config files here; whether the OS installs updates by itself is a baseline check.
 /// </summary>
 public sealed class UpdatesIntegration(
@@ -35,6 +40,10 @@ public sealed class UpdatesIntegration(
 {
     public const string CheckJob = "updates.check";
     public const string ApplyJob = "updates.apply";
+    public const string UpgradeJob = "updates.upgrade";
+    public const string RebootJob = "updates.reboot";
+    /// <summary>Set before any reboot the agent starts; on the next start the supervisor clears it and re-checks updates at once.</summary>
+    public const string RebootPendingState = "agent.rebootPending";
     public const string RebootRequiredFile = "/var/run/reboot-required";
 
     private const string StateLastReport = "updates.lastReport";
@@ -64,6 +73,8 @@ public sealed class UpdatesIntegration(
     [
         new(CheckJob, "Check for updates", "updates.checkSchedule", RunOnFirstStart: true, (_, _, ct) => CheckAsync(ct)),
         new(ApplyJob, "Install security updates", "updates.applySchedule", RunOnFirstStart: false, (_, _, ct) => InstallUpdatesAsync(ct)),
+        new(UpgradeJob, "Install all updates", "updates.upgradeSchedule", RunOnFirstStart: false, (policy, _, ct) => UpgradeAllAsync(policy.Updates?.Autoremove ?? true, ct)),
+        new(RebootJob, "Reboot if required", "updates.rebootSchedule", RunOnFirstStart: false, (_, _, ct) => RebootIfRequiredAsync(ct)),
     ];
 
     public bool IsWanted(PolicyDocument policy) => true;
@@ -316,24 +327,164 @@ public sealed class UpdatesIntegration(
                     break;
             }
 
-            var after = await CheckCoreAsync(refresh: false, ct);
-            var remaining = after.Updates?.Packages.Select(p => p.Name).ToHashSet(StringComparer.Ordinal) ?? [];
-            // What the tool said it installed, else what disappeared from the pending list (also covers partial failures).
-            var upgraded = r.Success && reported is { Count: > 0 } ? reported
-                : before?.Packages.Select(p => p.Name).Where(n => !remaining.Contains(n)).ToList() ?? [];
-            var apply = new UpdateApplyResult(time.GetUtcNow().UtcDateTime, r.Success, upgraded, r.Success ? null : Tail(r.CombinedOutput, 500), Tail(r.CombinedOutput, 3000));
-            await state.SetAsync(StateLastApply, JsonSerializer.Serialize(apply, AgentJsonContext.Default.UpdateApplyResult), ct);
+            return await FinishApplyAsync(ApplyJob, UpdateScopes.Security, started, before, r, reported, null, null, ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
 
-            if (r.Success && upgraded.Count > 0)
-                _events.Enqueue(Event(EventKinds.UpdatesApplied, Severity.Info, $"Installed {upgraded.Count} update{(upgraded.Count == 1 ? "" : "s")}: {string.Join(", ", upgraded.Take(10))}{(upgraded.Count > 10 ? " …" : "")}", null));
-            else if (!r.Success)
-                _events.Enqueue(Event(EventKinds.UpdatesFailed, Severity.High, $"Installing security updates failed: {apply.Error}", apply.LogTail));
-            logger.LogInformation("Updates applied: success={Success}, {Count} package(s)", r.Success, upgraded.Count);
+    /// <summary>
+    /// "Upgrade all": every pending update, not only security ones, then (with <paramref name="autoremove"/>) the
+    /// dependencies nothing needs any more. Each step is simulated first; a step that would remove a protected package
+    /// is refused (the upgrade) or skipped (the autoremove, after a successful upgrade).
+    /// </summary>
+    public async Task<AgentReport> UpgradeAllAsync(bool autoremove, CancellationToken ct)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            var started = time.GetUtcNow().UtcDateTime;
+            var before = LastReport()?.Updates;
+            var log = new StringBuilder();
+            var (r, upgraded, removed, note) = await UpgradeAllCoreAsync(Manager, autoremove, log, ct);
+            return await FinishApplyAsync(UpgradeJob, UpdateScopes.All, started, before, r, upgraded, removed, note, ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
 
-            var report = (after.Updates ?? before ?? new UpdatesReport(Manager ?? "?", [], false, [], null)) with { LastApply = apply };
-            var result = new AgentReport(ApplyJob, started, time.GetUtcNow().UtcDateTime, r.Success, apply.Error) { Updates = report };
-            await SaveReportAsync(result with { JobId = CheckJob, Success = after.Success, Error = after.Error }, ct);
-            return result;
+    private async Task<(CommandResult Result, List<string>? Upgraded, List<string> Removed, string? Note)> UpgradeAllCoreAsync(
+        string? manager, bool autoremove, StringBuilder log, CancellationToken ct)
+    {
+        if (manager is null) return (new CommandResult(127, "", $"No supported package manager on {os.PrettyName}."), null, [], null);
+        CommandResult Fail(string error) => new(1, log.ToString(), error);
+        CommandResult Ok() => new(0, log.ToString(), "");
+
+        if (PackageCommands.Refresh(manager) is { } refresh)
+        {
+            var rr = await RunLoggedAsync(refresh, Slow, log, ct);
+            if (!rr.Success) return (Fail($"{refresh.FileName} {refresh.Args[0]} failed: {Tail(rr.CombinedOutput, 400)}"), null, [], null);
+        }
+
+        var sim = PackageCommands.SimulateUpgradeAll(manager)!;
+        var s = await runner.RunAsync(sim.FileName, sim.Args, Slow, ct);
+        var plan = PackageCommands.ParsePlan(manager, s.StdOut);
+        // dnf --assumeno always exits 1 after printing the transaction; its real errors come without a table.
+        if (!s.Success && !(manager == "dnf" && (plan.Count > 0 || IsNothingToDo(s.CombinedOutput))))
+            return (Fail($"The dry run failed: {Tail(s.CombinedOutput, 400)}"), null, [], null);
+        var running = await RunningKernelAsync(ct);
+        var blocked = ProtectedPackages.BlockedRemovals(plan.Where(p => p.Action == "remove").Select(p => p.Name), running);
+        if (blocked.Count > 0)
+            return (Fail($"Refused: the upgrade would remove protected package{(blocked.Count == 1 ? "" : "s")} {string.Join(", ", blocked)}. " +
+                $"If that's intended, run it on the host: {PackageCommands.DisplayUpgradeAll(manager, autoremove)}"), null, [], null);
+        var upgraded = plan.Where(p => p.Action is "upgrade" or "install").Select(p => p.Name).Distinct(StringComparer.Ordinal).ToList();
+
+        var up = await RunLoggedAsync(PackageCommands.UpgradeAll(manager)!, Upgrade, log, ct);
+        if (!up.Success) return (Fail($"The upgrade failed: {Tail(up.CombinedOutput, 400)}"), null, [], null);
+
+        if (!autoremove || PackageCommands.SimulateAutoremove(manager) is not { } asim) return (Ok(), upgraded, [], null);
+        var a = await runner.RunAsync(asim.FileName, asim.Args, Slow, ct);
+        var removals = PackageCommands.ParsePlan(manager, a.StdOut).Where(p => p.Action == "remove").Select(p => p.Name).Distinct(StringComparer.Ordinal).ToList();
+        if (removals.Count == 0) return (Ok(), upgraded, [], null);
+        // Old kernels may go; the running one (still from before any reboot) and the other protected packages never do.
+        var keep = ProtectedPackages.BlockedRemovals(removals, running);
+        if (keep.Count > 0)
+        {
+            var note = $"Skipped autoremove: it would remove protected package{(keep.Count == 1 ? "" : "s")} {string.Join(", ", keep)}.";
+            log.AppendLine(note);
+            return (Ok(), upgraded, [], note);
+        }
+        var ar = await RunLoggedAsync(PackageCommands.Autoremove(manager)!, Upgrade, log, ct);
+        return ar.Success ? (Ok(), upgraded, removals, null)
+            : (Fail($"The upgrade succeeded, but autoremove failed: {Tail(ar.CombinedOutput, 400)}"), upgraded, [], null);
+    }
+
+    private async Task<CommandResult> RunLoggedAsync(PackageCommand cmd, CommandOptions options, StringBuilder log, CancellationToken ct)
+    {
+        log.Append("$ ").Append(cmd.FileName).Append(' ').AppendJoin(' ', cmd.Args).AppendLine();
+        var r = await runner.RunAsync(cmd.FileName, cmd.Args, options, ct);
+        log.AppendLine(r.CombinedOutput.Trim());
+        return r;
+    }
+
+    private async Task<string> RunningKernelAsync(CancellationToken ct) =>
+        (await fs.ReadAllTextAsync("/proc/sys/kernel/osrelease", ct))?.Trim() ?? "";
+
+    private static bool IsNothingToDo(string output) =>
+        output.Contains("Nothing to do", StringComparison.OrdinalIgnoreCase) || output.Contains("No packages marked for upgrade", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Re-checks, records the outcome in <see cref="UpdatesReport.LastApply"/>, raises the event and builds the report.</summary>
+    private async Task<AgentReport> FinishApplyAsync(string jobId, string scope, DateTime started, UpdatesReport? before, CommandResult r,
+        List<string>? reported, List<string>? removed, string? note, CancellationToken ct)
+    {
+        var after = await CheckCoreAsync(refresh: false, ct);
+        var remaining = after.Updates?.Packages.Select(p => p.Name).ToHashSet(StringComparer.Ordinal) ?? [];
+        // What the tool said it installed, else what disappeared from the pending list (also covers partial failures).
+        var upgraded = r.Success && reported is { Count: > 0 } ? reported
+            : before?.Packages.Select(p => p.Name).Where(n => !remaining.Contains(n)).ToList() ?? [];
+        // Upgrade-all puts its own reason in StdErr and the whole step log in StdOut.
+        var error = r.Success ? null : Tail(scope == UpdateScopes.All && !string.IsNullOrWhiteSpace(r.StdErr) ? r.StdErr : r.CombinedOutput, 500);
+        var logTail = Tail(scope == UpdateScopes.All ? r.StdOut : r.CombinedOutput, 3000);
+        var apply = new UpdateApplyResult(time.GetUtcNow().UtcDateTime, r.Success, upgraded, error, logTail, scope, removed);
+        await state.SetAsync(StateLastApply, JsonSerializer.Serialize(apply, AgentJsonContext.Default.UpdateApplyResult), ct);
+
+        if (r.Success && (upgraded.Count > 0 || removed is { Count: > 0 }))
+        {
+            var message = $"Installed {upgraded.Count} update{(upgraded.Count == 1 ? "" : "s")}{(scope == UpdateScopes.All ? " (all packages)" : "")}" +
+                (upgraded.Count > 0 ? $": {string.Join(", ", upgraded.Take(10))}{(upgraded.Count > 10 ? " …" : "")}" : "") +
+                (removed is { Count: > 0 } ? $". Removed {removed.Count} unneeded package{(removed.Count == 1 ? "" : "s")}: {string.Join(", ", removed.Take(10))}{(removed.Count > 10 ? " …" : "")}" : "") +
+                (note is null ? "" : $". {note}");
+            _events.Enqueue(Event(EventKinds.UpdatesApplied, Severity.Info, message, null));
+        }
+        else if (!r.Success)
+            _events.Enqueue(Event(EventKinds.UpdatesFailed, Severity.High, $"Installing {(scope == UpdateScopes.All ? "all updates" : "security updates")} failed: {apply.Error}", apply.LogTail));
+        logger.LogInformation("Updates applied ({Scope}): success={Success}, {Count} package(s), {Removed} removed", scope, r.Success, upgraded.Count, removed?.Count ?? 0);
+
+        var report = (after.Updates ?? before ?? new UpdatesReport(Manager ?? "?", [], false, [], null)) with { LastApply = apply };
+        var result = new AgentReport(jobId, started, time.GetUtcNow().UtcDateTime, r.Success, apply.Error) { Updates = report };
+        await SaveReportAsync(result with { JobId = CheckJob, Success = after.Success, Error = after.Error }, ct);
+        return result;
+    }
+
+    // ---- reboot window ----
+
+    /// <summary>
+    /// The reboot window: reboots only if the host says it needs one (reboot-required, a newer kernel than the running one,
+    /// <c>needs-restarting -r</c>). Waits for a running install, then schedules the reboot a minute out like the dashboard's
+    /// Reboot button, so the report reaches the server first and it can be cancelled on the host with <c>shutdown -c</c>.
+    /// </summary>
+    public async Task<AgentReport> RebootIfRequiredAsync(CancellationToken ct)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            var started = time.GetUtcNow().UtcDateTime;
+            var check = await CheckCoreAsync(refresh: false, ct);
+            var updates = check.Updates;
+            AgentReport Done(bool ok, string? error) => new(RebootJob, started, time.GetUtcNow().UtcDateTime, ok, error) { Updates = updates };
+            if (!check.Success) return Done(false, $"Not rebooting: the update check failed ({check.Error}).");
+            if (updates is not { RebootRequired: true })
+            {
+                logger.LogInformation("Reboot window: no reboot required");
+                return Done(true, null);
+            }
+            if (runner.Which("shutdown") is null) return Done(false, "A reboot is required, but shutdown is not available on this host.");
+            await state.SetAsync(RebootPendingState, "true", ct);
+            var r = await runner.RunAsync("shutdown", ["-r", "+1", "Alastor: scheduled reboot to finish installing updates"], null, ct);
+            if (!r.Success)
+            {
+                await state.SetAsync(RebootPendingState, null, ct);
+                return Done(false, $"shutdown failed: {Tail(r.CombinedOutput, 400)}");
+            }
+            var why = updates.RebootPackages.Count > 0 ? $" for {string.Join(", ", updates.RebootPackages.Take(6))}"
+                : updates.ExpectedKernel is { } k ? $" to boot kernel {k}" : "";
+            _events.Enqueue(Event(EventKinds.RebootScheduled, Severity.Info, $"Rebooting in 1 minute in the reboot window{why} (cancel on the host with shutdown -c).", null));
+            logger.LogInformation("Reboot window: reboot scheduled in 1 minute");
+            return Done(true, null);
         }
         finally
         {

@@ -429,14 +429,12 @@ public sealed class StorageIntegration(
     private async Task<string?> BlockedAsync(IReadOnlyList<string> names, CancellationToken ct)
     {
         var running = (await fs.ReadAllTextAsync("/proc/sys/kernel/osrelease", ct))?.Trim() ?? "";
-        var blocked = names.Where(n => IsVersionedKernel(n) ? running.Length > 0 && n.Contains(running, StringComparison.Ordinal) : ProtectedPackages.IsProtected(n)).ToList();
+        var blocked = ProtectedPackages.BlockedRemovals(names, running);
         return blocked.Count == 0 ? null : $"It would remove protected package{(blocked.Count == 1 ? "" : "s")} {string.Join(", ", blocked)}.";
     }
 
-    /// <summary>A kernel package for one specific version (linux-image-6.8.0-45-generic, kernel-core-6.11.4-…), not the meta package that pulls in new ones.</summary>
-    public static bool IsVersionedKernel(string name) =>
-        new[] { "linux-image-", "linux-modules-", "linux-headers-", "kernel-core-", "kernel-modules-", "kernel-" }
-            .Any(p => name.StartsWith(p, StringComparison.Ordinal) && name.Length > p.Length && char.IsAsciiDigit(name[p.Length]));
+    /// <inheritdoc cref="ProtectedPackages.IsVersionedKernel"/>
+    public static bool IsVersionedKernel(string name) => ProtectedPackages.IsVersionedKernel(name);
 
     private async Task<Measured?> SnapAsync(CancellationToken ct)
     {

@@ -40,6 +40,21 @@ dashboard. Live updates use SignalR, with polling when the hub is unreachable.
 
 - **Security updates:** reported, installed now or on a schedule, with the services still running replaced code
   (needrestart / needs-restarting) and a kernel-reboot check.
+- **Upgrade all:** every pending update plus autoremove, per host or for many hosts at once, now or on its own
+  schedule (`apt-get full-upgrade && apt-get autoremove`, `dnf upgrade && dnf autoremove`, `apk upgrade`). Each step
+  is a dry run first, and it stops if it would remove a protected package.
+- **Reboot window:** an opt-in schedule that reboots a host only when it reports a reboot is required.
+
+### A good automatic update strategy
+
+1. **Security updates daily:** `updates.applySchedule: "0 4 * * *"` in the global policy. Small, low-risk changes.
+2. **Everything else weekly, in rings:** set `updates.upgradeSchedule` per group, with a canary group a few days ahead
+   (`canary`: `"0 4 * * 1"`, everything else: `"0 4 * * 4"`), so a bad package shows up on a few hosts first.
+   `agent.scheduleSpread` keeps a group's hosts from all starting in the same minute.
+3. **Reboot in a window, only when needed:** `updates.rebootSchedule: "30 5 * * 4"`, after the weekly upgrade. Hosts
+   that need no reboot are left alone.
+4. **Hosts that must not change unattended** (a database primary, say): set both schedules to `off` on that host.
+   The buttons still work.
 - **CVE scans:** Trivy or Grype against a server-mirrored database, joined with CISA KEV, plus the images of running
   Docker/Podman containers (opt-in, local images only).
 - **Software inventory:** every installed package and version per host and across the fleet, with available updates

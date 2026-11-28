@@ -88,6 +88,15 @@ public sealed class UpdatesPolicy
 
     /// <summary>How often the installed-software inventory (every package and version) is collected.</summary>
     public string? InventorySchedule { get; set; }
+
+    /// <summary>When every pending update is installed (apt full-upgrade / dnf upgrade / apk upgrade), not only security ones. "off" means on demand only.</summary>
+    public string? UpgradeSchedule { get; set; }
+
+    /// <summary>A full upgrade also removes packages nothing needs any more (apt/dnf autoremove). Default true.</summary>
+    public bool? Autoremove { get; set; }
+
+    /// <summary>The reboot window: at this time the host reboots, but only if it reports that a reboot is required. "off" means never.</summary>
+    public string? RebootSchedule { get; set; }
 }
 
 /// <summary>CVE scans of the installed packages with Trivy or Grype, against a vulnerability database the server mirrors.</summary>

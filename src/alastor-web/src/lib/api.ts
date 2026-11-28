@@ -469,6 +469,10 @@ export interface UpdateApplyResult {
   upgraded: string[];
   error: string | null;
   logTail: string;
+  /** 'security' (only security updates) or 'all' ("Upgrade all"). Older agents send nothing: security. */
+  scope?: 'security' | 'all';
+  /** Packages the full upgrade's autoremove took out. */
+  removed?: string[] | null;
 }
 
 export interface UpdatesReport {
@@ -512,6 +516,9 @@ export interface HostUpdates {
   lastCheckError: string | null;
   checkedAt: string | null;
   schedules: { key: string; value: string; isDefault: boolean }[];
+  /** What "Upgrade all" runs here, e.g. "sudo apt-get update && sudo apt-get full-upgrade && sudo apt-get autoremove". */
+  upgradeCommand: string | null;
+  autoremove: boolean;
 }
 
 export interface PackageActionResult {

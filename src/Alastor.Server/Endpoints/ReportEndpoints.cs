@@ -25,12 +25,19 @@ public static class ReportEndpoints
         bool? LastCheckSucceeded,
         string? LastCheckError,
         DateTime? CheckedAt,
-        IReadOnlyList<ScheduleDto> Schedules);
+        IReadOnlyList<ScheduleDto> Schedules)
+    {
+        /// <summary>What "Upgrade all" runs on this host, as an operator would type it; null until the host reported its package manager.</summary>
+        public string? UpgradeCommand { get; init; }
+        /// <summary>The effective updates.autoremove.</summary>
+        public bool Autoremove { get; init; } = true;
+    }
 
     public sealed record FleetUpdatesRow(Guid HostId, string Name, bool Online, string? GroupName, int? Pending, int? Security, bool RebootRequired, DateTime? CheckedAt,
         DateTime? LastAppliedAt, bool? LastApplySucceeded, string? LastCheckError);
 
-    public sealed record ApplyRequest(List<Guid> HostIds);
+    /// <param name="Mode"><c>security</c> (default): install security updates. <c>all</c>: "Upgrade all", every pending update plus autoremove.</param>
+    public sealed record ApplyRequest(List<Guid> HostIds, string? Mode = null);
 
     public static void MapReportEndpoints(this IEndpointRouteBuilder app)
     {
@@ -47,7 +54,12 @@ public static class ReportEndpoints
             var eff = await policies.GetEffectiveAsync(id, ct);
             var schedules = ScheduleDefaults.Resolve(eff.Document).Where(s => s.Path.StartsWith("updates.", StringComparison.Ordinal))
                 .Select(s => new ScheduleDto(s.Path, s.Value, s.IsDefault)).ToList();
-            return Results.Ok(new HostUpdatesDto(h.Id, h.Name, report?.Updates, row?.Success, row?.Error, row?.FinishedAt, schedules));
+            var autoremove = eff.Document.Updates?.Autoremove ?? true;
+            return Results.Ok(new HostUpdatesDto(h.Id, h.Name, report?.Updates, row?.Success, row?.Error, row?.FinishedAt, schedules)
+            {
+                UpgradeCommand = report?.Updates?.Manager is { } m ? Alastor.Core.Software.PackageCommands.DisplayUpgradeAll(m, autoremove) : null,
+                Autoremove = autoremove,
+            });
         });
 
         g.MapGet("/updates", async (AlastorDbContext db, CancellationToken ct) =>
@@ -63,13 +75,20 @@ public static class ReportEndpoints
             }).ToList();
         });
 
-        // "Apply now" for several hosts at once: one run-job command each.
+        // "Apply now" / "Upgrade all" for several hosts at once: one run-job command each.
         g.MapPost("/updates/apply", async (ApplyRequest req, ClaimsPrincipal user, AlastorDbContext db, CommandService commands, CancellationToken ct) =>
         {
+            var job = (req.Mode ?? UpdateScopes.Security) switch
+            {
+                UpdateScopes.Security => UpdatesIntegration.ApplyJob,
+                UpdateScopes.All => UpdatesIntegration.UpgradeJob,
+                _ => null,
+            };
+            if (job is null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["mode"] = ["Use \"security\" or \"all\"."] });
             var ids = await db.Hosts.Where(h => req.HostIds.Contains(h.Id)).Select(h => h.Id).ToListAsync(ct);
             if (ids.Count == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["hostIds"] = ["No known host selected."] });
-            db.Audit.Add(new AuditEntry { Actor = user.Actor(), Action = "updates.apply", Target = string.Join(",", ids), Details = $"{ids.Count} host(s)" });
-            var cmds = await commands.QueueAsync(ids, AgentCommandTypes.RunJob, new() { ["job"] = UpdatesIntegration.ApplyJob }, user.Actor(), ct);
+            db.Audit.Add(new AuditEntry { Actor = user.Actor(), Action = job, Target = string.Join(",", ids), Details = $"{ids.Count} host(s)" });
+            var cmds = await commands.QueueAsync(ids, AgentCommandTypes.RunJob, new() { ["job"] = job }, user.Actor(), ct);
             return Results.Accepted(value: cmds.Select(Dto.Command).ToList());
         }).RequireAuthorization(AuthPolicies.Admin);
     }
