@@ -133,7 +133,7 @@ public static class AgentEndpoints
         $"{h.PolicyApplySuccess}|{IssueRules.DiskLevel(h)}|{string.Join(',', h.Tools.Where(Dto.HasProblem).Select(t => $"{t.ToolId}:{t.Availability}:{t.Running}:{t.ConfigState}").Order(StringComparer.Ordinal))}";
 
     private static async Task<IResult> Heartbeat(HeartbeatRequest hb, ClaimsPrincipal user, AlastorDbContext db, PolicyService policies,
-        EventIngestService ingest, DashboardNotifier notifier, HostStateService hostState, IOptions<AlastorOptions> opt, TimeProvider time, HttpContext http, CancellationToken ct)
+        EventIngestService ingest, DashboardNotifier notifier, HostStateService hostState, AgentReleaseService agentRelease, IOptions<AlastorOptions> opt, TimeProvider time, HttpContext http, CancellationToken ct)
     {
         var hostId = user.HostId();
         var now = time.GetUtcNow().UtcDateTime;
@@ -262,7 +262,7 @@ public static class AgentEndpoints
         }
         var pending = await db.Commands.CountAsync(c => c.HostId == hostId && c.Status == CommandStatus.Pending, ct);
         await notifier.HostUpdatedAsync(await HostEndpoints.SummaryAsync(db, hostId, effective.Revision, ct), ct);
-        return Results.Ok(new HeartbeatResponse(effective.Revision, pending, now, heartbeat));
+        return Results.Ok(new HeartbeatResponse(effective.Revision, pending, now, heartbeat, agentRelease.TargetVersion));
     }
 
     private static async Task<IResult> BanSnapshotHandler(BanSnapshot snapshot, ClaimsPrincipal user, AlastorDbContext db, DashboardNotifier notifier,

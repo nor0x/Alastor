@@ -9,6 +9,7 @@
   import { confirm } from '../lib/ui/confirm.svelte';
   import { liveUptime, uptime } from '../lib/format';
   import { rebootHost } from '../lib/hostActions';
+  import { agentUpdateFor } from '../lib/update.svelte';
   import Meter from '../lib/ui/Meter.svelte';
   import UpdatesBadge from '../lib/ui/UpdatesBadge.svelte';
   import VulnBadge from '../lib/ui/VulnBadge.svelte';
@@ -17,7 +18,7 @@
   import { clock } from '../lib/ui/clock.svelte';
   import Time from '../lib/ui/Time.svelte';
 
-  type Filter = '' | 'online' | 'offline' | 'problems' | 'pending' | 'baseline' | 'updates' | 'anyUpdates' | 'reboot' | 'cves';
+  type Filter = '' | 'online' | 'offline' | 'problems' | 'pending' | 'baseline' | 'updates' | 'anyUpdates' | 'reboot' | 'cves' | 'agent';
   type View = 'table' | 'grid';
 
   const params = new URLSearchParams(route.search);
@@ -62,12 +63,26 @@
         case 'baseline': return h.baselineFailing > 0;
         case 'updates': return (h.securityUpdates ?? h.pendingUpdates ?? 0) > 0;
         case 'anyUpdates': return (h.pendingUpdates ?? 0) > 0;
+        case 'agent': return agentUpdateFor(h.agentVersion) !== null;
         case 'reboot': return h.rebootRequired;
         case 'cves': return (h.vulnCritical ?? 0) + (h.vulnHigh ?? 0) > 0;
         default: return true;
       }
     }),
   );
+
+  async function updateAgentsShown() {
+    const ids = shown.map((h) => h.id);
+    const n = `${ids.length} host${ids.length === 1 ? '' : 's'}`;
+    const ok = await confirm(`Update the agent on ${n}?`,
+      'Each agent downloads the version this server ships, checks it, swaps it in and restarts; a version that doesn\'t come up is rolled back automatically. ' +
+      'Without this, agents update on agent.updateSchedule anyway while agent.autoUpdate is on.',
+      { confirmLabel: 'Update agents' });
+    if (!ok) return;
+    const results = await Promise.allSettled(ids.map((id) => api(`/api/hosts/${id}/actions/update-agent`, { method: 'POST' })));
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    toast(failed ? `Queued on ${ids.length - failed} of ${n}; ${failed} failed.` : `Queued on ${n}. Offline hosts update when they reconnect.`, failed ? 'error' : undefined);
+  }
 
   async function installShown(mode: 'security' | 'all') {
     const ids = shown.map((h) => h.id);
@@ -113,7 +128,11 @@
     <option value="anyUpdates">Any updates pending</option>
     <option value="reboot">Reboot required</option>
     <option value="cves">Critical or high CVEs</option>
+    <option value="agent">Agent outdated</option>
   </select>
+  {#if filter === 'agent' && shown.length && canWrite()}
+    <button class="btn primary" onclick={updateAgentsShown}>Update agents on {shown.length} host{shown.length === 1 ? '' : 's'}</button>
+  {/if}
   {#if (filter === 'updates' || filter === 'anyUpdates') && shown.length && canWrite()}
     {#if filter === 'updates'}
       <button class="btn primary" onclick={() => installShown('security')}>Install on {shown.length} host{shown.length === 1 ? '' : 's'}</button>

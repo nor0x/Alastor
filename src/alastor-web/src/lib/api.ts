@@ -451,6 +451,8 @@ export interface UpdateStatus {
   publishedAt: string | null;
   checkedAt: string | null;
   available: boolean;
+  /** The agent version this server ships; older agents update themselves to it. Null for a dev server. */
+  agentTarget?: string | null;
 }
 
 /** Error text for a failed write: validation problems list their fields, conflicts carry `error`. */

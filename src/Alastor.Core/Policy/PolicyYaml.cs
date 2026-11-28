@@ -108,6 +108,7 @@ public static partial class PolicyYaml
         {
             if (value is not null && !Schedule.TryParse(value, out _, out var err)) Error(path, err!);
         }
+        CheckSchedule("agent.updateSchedule", doc.Agent?.UpdateSchedule);
         CheckSchedule("updates.checkSchedule", doc.Updates?.CheckSchedule);
         CheckSchedule("updates.applySchedule", doc.Updates?.ApplySchedule);
         CheckSchedule("updates.inventorySchedule", doc.Updates?.InventorySchedule);

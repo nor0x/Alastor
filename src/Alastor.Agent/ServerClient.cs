@@ -117,6 +117,27 @@ public sealed class ServerClient(HttpClient http) : IVulnDbSource
         return new VulnDbFetch(VulnDbFetchStatus.Downloaded, resp.Headers.ETag?.Tag.Trim('"'), built);
     }
 
+    /// <summary>A small text file from the server's <c>/install/agent/</c> (SHA256SUMS); null when the server has none.</summary>
+    public async Task<string?> GetInstallTextAsync(string file, CancellationToken ct)
+    {
+        using var resp = await http.GetAsync($"install/agent/{Uri.EscapeDataString(file)}", ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    /// <summary>An agent binary from the server's <c>/install/agent/</c>, streamed to <paramref name="destinationPath"/> (headers within 30 s, body within 10 minutes).</summary>
+    public async Task DownloadInstallFileAsync(string file, string destinationPath, CancellationToken ct)
+    {
+        using var resp = await http.GetAsync($"install/agent/{Uri.EscapeDataString(file)}", HttpCompletionOption.ResponseHeadersRead, ct);
+        resp.EnsureSuccessStatusCode();
+        using var body = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        body.CancelAfter(TimeSpan.FromMinutes(10));
+        await using var output = File.Create(destinationPath);
+        await using var stream = await resp.Content.ReadAsStreamAsync(body.Token);
+        await stream.CopyToAsync(output, body.Token);
+    }
+
     private static async Task<string?> ProblemDetailAsync(HttpResponseMessage resp, CancellationToken ct)
     {
         try

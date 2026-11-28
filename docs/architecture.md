@@ -204,6 +204,26 @@ SSE and long polling are all blocked, everything still works, only later (60 s h
 3. If commands are pending: `commands` → execute → `result`, then a fresh ban snapshot.
 4. Every 5 s, independently: drain `CollectEventsAsync` from each tool → `events`; push a ban snapshot if it
    changed (or every 5 minutes). Unsent events wait in a bounded in-memory outbox (20k) and are retried.
+5. The heartbeat response also carries `agentTargetVersion`, the agent version in the server's `/install/agent/`
+   (its `VERSION` file, written by the installer, else the server's own version; null for dev builds or when the
+   binaries are missing). See *Agent self-update* below.
+
+### Agent self-update
+
+`AgentUpdater` (Alastor.Agent) runs when `agentTargetVersion` is strictly newer than the running agent, `agent.autoUpdate`
+is on (default), the version hasn't rolled back before, no job is running, and `agent.updateSchedule` is due; or on the
+`agent-update` command ("Update agent", which may also `force` a retry).
+
+1. Download `install/agent/alastor-agent-linux-{x64,arm64}` to `<binary>.new` over the agent's authenticated, pinned
+   connection; it must match the server's `SHA256SUMS` and `<binary>.new version` must print the target.
+2. Copy the running binary to `<binary>.prev`, move `.new` over it (atomic, same directory), write
+   `<stateDir>/update.json` (`from`, `to`, `starts`, `status: pending`), send `agent.updating`, and exit.
+   `Restart=always` starts the new binary.
+3. Each start of the new binary increments `starts` before anything else runs; more than 3 puts `.prev` back
+   (`status: rolled-back`) and exits. So does a watchdog after 10 minutes in which the server answered heartbeats
+   only with errors (a network outage doesn't count).
+4. The first good heartbeat deletes `update.json` and sends `agent.updated`. After a rollback, the old binary sends
+   `agent.update-failed` (High) and records the version in `agent.update.failedVersion`, so the schedule skips it.
 
 ## 4. Policy model
 
@@ -239,6 +259,7 @@ times, so the editor can show `0 4 * * 1-5` as "Mon 04:00, Tue 04:00, …".
 | `agent.eventFlushInterval` | `5s` | 1s–10m | ship tool events to the server |
 | `agent.banSnapshotInterval` | `5m` | 30s–1d | full ban-list resync |
 | `agent.scheduleSpread` | `30m` | 0–12h | per-host offset for scheduled jobs |
+| `agent.updateSchedule` | `every 1h` | ≥1m | when an agent may update itself to the server's version (with `agent.autoUpdate`, default true) |
 | `agent.offlineGracePeriod` | `24h` | any, or `permanent` | release server-pushed firewall state |
 | `blocklists.refreshSchedule` | `every 1h` | ≥1m | agent asks the server for a newer blocklist (conditional, usually a 304) |
 | `baseline.checkSchedule` | `every 1h` | ≥1m | security baseline checks; also run at agent start, after policy changes, and on "Re-check now" |
@@ -801,7 +822,9 @@ allowlist, and the operator's own address.
 
 **Not yet.** The agent's systemd unit runs as root without a sandbox (it installs packages and manages the firewall, so
 the safe subset needs testing per distribution); agent installs skip checksum verification when no `SHA256SUMS` is
-published; and commands and policy are trusted on TLS alone, not signed by a key the agent pins at enrollment.
+published; commands and policy are trusted on TLS alone, not signed by a key the agent pins at enrollment; and agent
+self-updates trust the server's TLS connection and its `SHA256SUMS`, not a release signature (planned: sign release
+binaries in CI and verify them in the agent against a built-in public key).
 
 ## 7. Measured footprint (this repo, linux-x64)
 

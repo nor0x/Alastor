@@ -62,24 +62,5 @@ public sealed class UpdateCheckService(IHttpClientFactory httpFactory, IOptions<
     /// Whether release <paramref name="tag"/> ("v0.3.0") is newer than <paramref name="current"/> ("0.2.0"). The final
     /// release is newer than its own prereleases (0.3.0 over 0.3.0-rc1). Unparseable versions never are.
     /// </summary>
-    public static bool IsNewer(string current, string tag) =>
-        TryParse(tag, out var latest) && TryParse(current, out var running)
-        && (latest > running || latest == running && IsPrerelease(current) && !IsPrerelease(tag));
-
-    private static bool IsPrerelease(string value) => value.Split('+')[0].Contains('-');
-
-    private static bool TryParse(string value, out Version version)
-    {
-        var v = value.Trim().TrimStart('v', 'V');
-        var cut = v.IndexOfAny(['-', '+']);
-        if (cut >= 0) v = v[..cut];
-        if (Version.TryParse(v, out var parsed))
-        {
-            // Normalize "1.2" and "1.2.0" so they compare equal.
-            version = new Version(parsed.Major, parsed.Minor, Math.Max(parsed.Build, 0));
-            return true;
-        }
-        version = new Version();
-        return false;
-    }
+    public static bool IsNewer(string current, string tag) => Alastor.Core.Platform.Versions.IsNewer(current, tag);
 }

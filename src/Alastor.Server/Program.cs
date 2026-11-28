@@ -201,6 +201,7 @@ builder.Services.AddHttpClient(Alastor.Server.Services.Osv.OsvService.HttpClient
 }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All });
 if (options.OsvEnabled) builder.Services.AddHostedService<OsvWorker>();
 builder.Services.AddSingleton<Alastor.Server.Services.Updates.UpdateCheckService>();
+builder.Services.AddSingleton<Alastor.Server.Services.AgentReleaseService>();
 builder.Services.AddHttpClient(Alastor.Server.Services.Updates.UpdateCheckService.HttpClientName, c =>
 {
     c.Timeout = TimeSpan.FromSeconds(15);

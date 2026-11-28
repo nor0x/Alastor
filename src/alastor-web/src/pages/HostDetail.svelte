@@ -7,6 +7,7 @@
   import { toast } from '../lib/toast.svelte';
   import { bytes, fullDate, liveUptime, uptime } from '../lib/format';
   import { rebootHost } from '../lib/hostActions';
+  import { agentUpdateFor } from '../lib/update.svelte';
   import { clock } from '../lib/ui/clock.svelte';
   import { scoreTone } from '../lib/baseline';
   import { confirm } from '../lib/ui/confirm.svelte';
@@ -147,8 +148,11 @@
     navigate(t === 'overview' ? `/hosts/${id}` : `/hosts/${id}?tab=${t}`, true);
   }
 
-  async function action(name: 'reconcile' | 'reclaim' | 'refresh-bans', label: string) {
+  async function action(name: 'reconcile' | 'reclaim' | 'refresh-bans' | 'update-agent', label: string) {
     if (name === 'reclaim' && !(await confirm('Reclaim managed files?', 'Hand edits to files Alastor manages on this host are overwritten with the policy. A backup is kept until the apply succeeds.', { confirmLabel: 'Reclaim', danger: true }))) return;
+    if (name === 'update-agent' && !(await confirm(`Update the agent to ${agentUpdateFor(host?.summary.agentVersion ?? '') ?? 'the server\'s version'}?`,
+      'The agent downloads the new version from this server, checks its checksum and that it runs, swaps it in and restarts (a few seconds without monitoring). If the new version doesn\'t come up, the previous one is restored automatically.',
+      { confirmLabel: 'Update agent' }))) return;
     try {
       const cmd = await api<Command>(`/api/hosts/${id}/actions/${name}`, { method: 'POST' });
       commands = [cmd, ...commands.filter((c) => c.id !== cmd.id)];
@@ -265,7 +269,12 @@
         {:else}<span class="pill bad">offline, last seen <Time iso={s.lastSeenAt} /></span>{/if}
         <span>{s.osPrettyName}</span>
         <span class="mono">{s.architecture}</span>
-        <span>agent <span class="mono">{s.agentVersion}</span></span>
+        <span>agent <span class="mono">{s.agentVersion}</span>
+          {#if agentUpdateFor(s.agentVersion)}
+            <span class="pill warn" title="Agents update themselves on agent.updateSchedule while agent.autoUpdate is on">{agentUpdateFor(s.agentVersion)} available</span>
+            {#if canWrite()}<button class="btn ghost small" onclick={() => action('update-agent', 'Agent update')}>Update agent</button>{/if}
+          {/if}
+        </span>
         {#if s.groupName}<span>group <span class="pill tag">{s.groupName}</span></span>{/if}
         {#if s.tags.length}<span class="tags">{#each s.tags as t (t)}<span class="pill tag">{t}</span>{/each}</span>{/if}
       </div>

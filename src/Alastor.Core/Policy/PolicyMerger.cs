@@ -137,6 +137,8 @@ public static class PolicyMerger
             EventFlushInterval = o?.EventFlushInterval ?? b?.EventFlushInterval,
             BanSnapshotInterval = o?.BanSnapshotInterval ?? b?.BanSnapshotInterval,
             ScheduleSpread = o?.ScheduleSpread ?? b?.ScheduleSpread,
+            AutoUpdate = o?.AutoUpdate ?? b?.AutoUpdate,
+            UpdateSchedule = o?.UpdateSchedule ?? b?.UpdateSchedule,
         };
     }
 

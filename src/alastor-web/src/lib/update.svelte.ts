@@ -17,6 +17,24 @@ export function pendingUpdate(): UpdateStatus | null {
   return s?.available && s.latest && s.url && s.latest !== update.dismissed ? s : null;
 }
 
+/** Release versions compared like the server does: numbers first, a prerelease below its release. "dev" never compares. */
+export function isNewer(current: string, candidate: string): boolean {
+  const parse = (v: string) => {
+    const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?/i.exec(v.trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
+  };
+  const a = parse(current), b = parse(candidate);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return b[i] > a[i];
+  return current.includes('-') && !candidate.includes('-');
+}
+
+/** The version an agent would update to, when it's older than what the server ships. */
+export function agentUpdateFor(agentVersion: string): string | null {
+  const target = update.status?.agentTarget;
+  return target && isNewer(agentVersion, target) ? target : null;
+}
+
 export async function refreshUpdate() {
   update.status = await api<UpdateStatus>('/api/about/update').catch(() => update.status);
 }

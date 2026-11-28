@@ -55,6 +55,15 @@ public sealed class AgentPolicy
     /// so a fleet doesn't run heavy work in the same minute.
     /// </summary>
     public string? ScheduleSpread { get; set; }
+
+    /// <summary>
+    /// Update the agent to the version the server ships, on <see cref="UpdateSchedule"/>, with automatic rollback if the
+    /// new version doesn't come up. Default true; false holds a host or group at its current version.
+    /// </summary>
+    public bool? AutoUpdate { get; set; }
+
+    /// <summary>When an agent may update itself (schedule syntax). Default "every 1h"; a cron expression gives a maintenance window.</summary>
+    public string? UpdateSchedule { get; set; }
 }
 
 /// <summary>

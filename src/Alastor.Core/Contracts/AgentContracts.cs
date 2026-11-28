@@ -46,11 +46,27 @@ public sealed record HeartbeatRequest(
 
 public sealed record AgentLogLine(DateTime At, string Level, string Source, string Message);
 
+/// <param name="AgentTargetVersion">
+/// The agent version this server ships (its <c>/install/agent/</c> binaries). An older agent updates itself to it on
+/// <c>agent.updateSchedule</c> when <c>agent.autoUpdate</c> is on. Null when the server has none to offer (a dev build).
+/// </param>
 public sealed record HeartbeatResponse(
     string DesiredRevision,
     int PendingCommands,
     DateTime ServerTimeUtc,
-    int HeartbeatIntervalSeconds);
+    int HeartbeatIntervalSeconds,
+    string? AgentTargetVersion = null);
+
+/// <summary>
+/// An agent self-update in flight, kept in <c>&lt;stateDir&gt;/update.json</c> across the restart into the new binary.
+/// </summary>
+/// <param name="Status"><c>pending</c> until the new binary's first heartbeat; <c>rolled-back</c> once the old binary is back.</param>
+/// <param name="Starts">How often the new binary started without a successful heartbeat; too many and it rolls back.</param>
+public sealed record PendingAgentUpdate(string From, string To, DateTime AtUtc, int Starts, string Status, string? Error = null)
+{
+    public const string StatusPending = "pending";
+    public const string StatusRolledBack = "rolled-back";
+}
 
 public sealed record DesiredStateResponse(string Revision, PolicyDocument Policy);
 
@@ -131,6 +147,12 @@ public static class AgentCommandTypes
 
     /// <summary>Reboot the host in one minute (<c>shutdown -r +1</c>). Acknowledged before the host goes down; a redelivered copy is ignored.</summary>
     public const string Reboot = "reboot";
+
+    /// <summary>
+    /// Update the agent to the server's version now, ignoring agent.autoUpdate and agent.updateSchedule. Payload: optional
+    /// <c>force</c>=<c>true</c> to retry a version that rolled back, or reinstall the same version.
+    /// </summary>
+    public const string AgentUpdate = "agent-update";
 }
 
 public sealed record AgentCommand(Guid Id, string Type, IReadOnlyDictionary<string, string> Payload, DateTime CreatedAtUtc);
@@ -170,6 +192,7 @@ public static class AgentHubMethods
 [JsonSerializable(typeof(BlocklistPayload))]
 [JsonSerializable(typeof(AgentReport))]
 [JsonSerializable(typeof(Alastor.Core.Updates.UpdateApplyResult))]
+[JsonSerializable(typeof(PendingAgentUpdate))]
 [JsonSerializable(typeof(Alastor.Core.Software.PackagePlan))]
 [JsonSerializable(typeof(Alastor.Core.Software.PackageActionResult))]
 public sealed partial class AgentJsonContext : JsonSerializerContext;

@@ -167,10 +167,14 @@ main() {
   systemctl stop alastor-server 2>/dev/null || true
   mkdir -p "$PREFIX/agent"
   install -m 755 "$TMP/alastor-server" "$PREFIX/alastor-server"
-  rm -f "$PREFIX"/agent/alastor-agent-* "$PREFIX/agent/SHA256SUMS"
+  rm -f "$PREFIX"/agent/alastor-agent-* "$PREFIX/agent/SHA256SUMS" "$PREFIX/agent/VERSION"
   if ls "$TMP"/agent/alastor-agent-* >/dev/null 2>&1; then
     install -m 755 "$TMP"/agent/alastor-agent-* "$PREFIX/agent/"
     (cd "$PREFIX/agent" && sha256sum alastor-agent-* > SHA256SUMS)
+    # Enrolled agents update themselves to this version (agent.autoUpdate). Ask the binary itself rather than trust a tag;
+    # a dev build prints "dev" and gets no VERSION, so its agents are left alone.
+    local agent_ver; agent_ver="$("$PREFIX/agent/alastor-agent-$rid" version 2>/dev/null || true)"
+    if [ -n "$agent_ver" ] && [ "$agent_ver" != dev ]; then echo "$agent_ver" > "$PREFIX/agent/VERSION"; fi
   fi
   ln -sf "$PREFIX/alastor-server" /usr/local/bin/alastor-server
 

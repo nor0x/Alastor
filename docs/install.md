@@ -71,6 +71,17 @@ curl -fsSL https://alastor.example.com/install/agent.sh | sudo bash -s -- --serv
 Run either script again to upgrade; settings, data and enrollment are kept. `--uninstall` removes the server or agent
 (`--uninstall --purge` also deletes the server's database). `--help` lists all options.
 
+**Upgrade the server; agents follow.** The server installer bundles the agent of the same version, and enrolled agents
+update themselves to it: on `agent.updateSchedule` (default `every 1h`, offset per host by `agent.scheduleSpread`), or
+right away with **Update agent** on the host page, or for many hosts from *Hosts → Agent outdated*. The agent downloads
+the binary from your server, checks it against the server's `SHA256SUMS` and that it runs and reports the expected
+version, keeps the old binary as `alastor-agent.prev`, and restarts. If the new version keeps crashing, or can't talk to
+the server for 10 minutes, the old binary comes back by itself and that version isn't retried on schedule.
+
+- Rings: give a canary group an earlier `agent.updateSchedule` (a cron like `"0 3 * * 1"`) than the rest (`"0 3 * * 4"`).
+- Hold a host or group at its version with `agent.autoUpdate: false`. Agents never downgrade by themselves.
+- Go back by hand with `sudo alastor-agent rollback && sudo alastor restart agent`.
+
 ## Changing the server's address
 
 Agents keep the URL they enrolled with, so changing how the server is reached (`--access`, `--domain`, `--port`,

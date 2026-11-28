@@ -14,6 +14,8 @@ agent:
   eventFlushInterval: 5s     # ship new bans/failures to the server (1s-10m)
   banSnapshotInterval: 5m    # full ban-list resync; changes are pushed at the next flush anyway (30s-1d)
   scheduleSpread: 30m        # per-host offset for scheduled jobs so the fleet doesn't scan in the same minute (0-12h)
+  autoUpdate: true           # update the agent to the version this server ships, rolling back if it doesn't come up
+  updateSchedule: every 1h   # when agents may update themselves; a cron like "0 3 * * 2" gives a window, per group = rings
 
 banning:
   enabled: true

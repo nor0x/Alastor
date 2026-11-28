@@ -20,6 +20,7 @@ using Serilog;
 // alastor-agent set-server --server URL [--pin SHA256] [--insecure]   keep the enrollment, reach the same server at URL
 // alastor-agent status                                      print local tool detection
 // alastor-agent uninstall                                    remove everything the agent manages
+// alastor-agent rollback                                     go back to the agent binary before the last self-update
 // alastor-agent version
 var command = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "run";
 string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
@@ -51,11 +52,21 @@ switch (command)
         return await StatusAsync();
     case "uninstall":
         return await UninstallAsync();
+    case "rollback":
+        return Rollback();
     case "run":
         break;
     default:
-        Console.Error.WriteLine($"Unknown command '{command}'. Use: run | enroll | set-server | status | uninstall | version");
+        Console.Error.WriteLine($"Unknown command '{command}'. Use: run | enroll | set-server | status | uninstall | rollback | version");
         return 2;
+}
+
+// Before anything that could crash: a freshly updated binary that keeps failing to start puts the previous one back.
+var updaterPaths = new AgentUpdaterPaths(Environment.ProcessPath ?? "/usr/local/bin/alastor-agent", stateDir);
+if (AgentUpdater.OnStartup(updaterPaths, AgentInfo.Version) == AgentUpdater.StartupOutcome.ExitForRollback)
+{
+    Console.Error.WriteLine($"Agent {AgentInfo.Version} failed to start {AgentUpdater.MaxStarts} times after updating; restored the previous binary. Restarting into it.");
+    return 0; // Restart=always starts the restored binary
 }
 
 var config = AgentConfig.Load(configPath);
@@ -92,6 +103,8 @@ builder.Services.AddSingleton<IStateStore>(platform.State);
 builder.Services.AddSingleton<ICommandRunner>(platform.Runner);
 builder.Services.AddSingleton(new ServerClient(ServerClient.CreateHttpClient(config.ServerUrl, config.Credential, config.CertificatePin)));
 builder.Services.AddSingleton<HostMetricsCollector>();
+builder.Services.AddSingleton(sp => new AgentUpdater(sp.GetRequiredService<ServerClient>(), platform.Runner, platform.State, TimeProvider.System,
+    updaterPaths, AgentInfo.Version, sp.GetRequiredService<ILogger<AgentUpdater>>()));
 builder.Services.AddSingleton<IToolIntegration>(sp => platform.CreateFail2Ban(sp.GetRequiredService<ILogger<Fail2BanIntegration>>()));
 builder.Services.AddSingleton<IToolIntegration>(sp => platform.CreateCrowdSec(sp.GetRequiredService<ILogger<CrowdSecIntegration>>()));
 builder.Services.AddSingleton<IToolIntegration>(sp => platform.CreateBaseline(sp.GetRequiredService<ILogger<BaselineIntegration>>()));
@@ -114,6 +127,21 @@ builder.Services.AddHostedService<HubListener>();
 
 await builder.Build().RunAsync();
 return 0;
+
+int Rollback()
+{
+    var paths = new AgentUpdaterPaths(Environment.ProcessPath ?? "/usr/local/bin/alastor-agent", stateDir);
+    if (!File.Exists(paths.PreviousBinary))
+    {
+        Console.Error.WriteLine($"No previous agent binary ({paths.PreviousBinary}) to go back to.");
+        return 1;
+    }
+    File.Copy(paths.PreviousBinary, paths.NewBinary, overwrite: true);
+    File.Move(paths.NewBinary, paths.BinaryPath, overwrite: true);
+    File.Delete(paths.PendingFile);
+    Console.WriteLine($"Restored the previous agent binary. Restart it: sudo alastor restart agent. Hold this host with agent.autoUpdate: false, or it updates again on schedule.");
+    return 0;
+}
 
 async Task<int> EnrollAsync()
 {

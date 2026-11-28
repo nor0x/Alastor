@@ -9,7 +9,8 @@ public static class MetaEndpoints
 {
     public sealed record ToolLicense(string Id, string Name, string Capability, string License, string Homepage, bool Implemented, bool OptIn, string Description);
     public sealed record AboutDto(string Product, string? Version, string License, string? Repository, IReadOnlyList<ToolLicense> BundledTools, IReadOnlyList<string> Notes);
-    public sealed record UpdateDto(bool Enabled, string Current, string? Latest, string? Url, DateTime? PublishedAt, DateTime? CheckedAt, bool Available);
+    /// <param name="AgentTarget">The agent version this server ships; agents older than it update themselves (agent.autoUpdate).</param>
+    public sealed record UpdateDto(bool Enabled, string Current, string? Latest, string? Url, DateTime? PublishedAt, DateTime? CheckedAt, bool Available, string? AgentTarget = null);
 
     public static void MapMetaEndpoints(this IEndpointRouteBuilder app)
     {
@@ -33,11 +34,11 @@ public static class MetaEndpoints
             ])).AllowAnonymous().WithTags("Meta");
 
         // The newest release the update check has seen. Signed-in only, like the exact version.
-        app.MapGet("/api/about/update", (UpdateCheckService updates, IOptions<AlastorOptions> options) =>
+        app.MapGet("/api/about/update", (UpdateCheckService updates, Alastor.Server.Services.AgentReleaseService agentRelease, IOptions<AlastorOptions> options) =>
         {
             var latest = options.Value.UpdateCheckEnabled ? updates.Latest : null;
             return new UpdateDto(options.Value.UpdateCheckEnabled, UpdateCheckService.CurrentVersion, latest?.Tag, latest?.Url, latest?.PublishedAt, latest?.CheckedAt,
-                latest is not null && UpdateCheckService.IsNewer(UpdateCheckService.CurrentVersion, latest.Tag));
+                latest is not null && UpdateCheckService.IsNewer(UpdateCheckService.CurrentVersion, latest.Tag), agentRelease.TargetVersion);
         }).RequireAuthorization(AuthPolicies.Reader).WithTags("Meta");
     }
 }

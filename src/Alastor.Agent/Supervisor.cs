@@ -37,6 +37,8 @@ public sealed class Supervisor(
     AgentConfig config,
     TimeProvider time,
     LogBuffer logs,
+    AgentUpdater updater,
+    IHostApplicationLifetime lifetime,
     ILogger<Supervisor> logger) : BackgroundService
 {
     private const int MaxSpooledEvents = 20_000;
@@ -71,6 +73,12 @@ public sealed class Supervisor(
     /// <summary>Set on the first start after a dashboard or reboot-window reboot: the update check runs again so "reboot required" clears.</summary>
     private bool _recheckAfterReboot;
 
+    /// <summary>The agent version the server ships, from the last heartbeat.</summary>
+    private string? _agentTarget;
+
+    /// <summary>Heartbeats the server answered with an error (or that broke otherwise) since the last good one; feeds the update watchdog.</summary>
+    private int _failedHeartbeats;
+
     /// <summary>Called by the SignalR listener. Wakes the main loop without waiting for the next interval.</summary>
     public void Wake(string reason) => _wake.Writer.TryWrite(reason);
 
@@ -94,6 +102,8 @@ public sealed class Supervisor(
             catch (HttpRequestException ex)
             {
                 logger.LogWarning("Server unreachable: {Message}", ex.Message);
+                // An answer with an error status means this agent and the server disagree; no answer at all is the network.
+                if (ex.StatusCode is not null) _failedHeartbeats++;
                 await CheckServerLossAsync(ct);
             }
             catch (TaskCanceledException) when (!ct.IsCancellationRequested)
@@ -104,6 +114,12 @@ public sealed class Supervisor(
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogError(ex, "Supervisor tick failed");
+                _failedHeartbeats++;
+            }
+            if (updater.RollBackIfStuck(time.GetUtcNow().UtcDateTime, _failedHeartbeats))
+            {
+                lifetime.StopApplication(); // systemd starts the restored binary
+                break;
             }
             forced = await WaitForWakeAsync(Timings.HeartbeatInterval, ct);
         }
@@ -146,6 +162,9 @@ public sealed class Supervisor(
         // Only once the server has them: a failed heartbeat sends the same lines again.
         if (newLogs.Count > 0) _logsSent = newLogs[^1].Seq;
         _lastServerContact = time.GetUtcNow().UtcDateTime;
+        _failedHeartbeats = 0;
+        _agentTarget = hb.AgentTargetVersion;
+        if (await updater.OnHeartbeatAsync(ct) is { } updateEvent) Enqueue(updateEvent);
         if (hb.HeartbeatIntervalSeconds is >= 10 and <= 3600) config.HeartbeatIntervalSeconds = hb.HeartbeatIntervalSeconds;
 
         var now = time.GetUtcNow().UtcDateTime;
@@ -161,6 +180,29 @@ public sealed class Supervisor(
             await ReconcileAsync(reclaim: false, ct);
 
         await RunBaselineIfDueAsync(force: false, ct);
+
+        // Self-update on agent.updateSchedule, never in the middle of a job (an apt run, a scan).
+        if (_runningJobs.IsEmpty && updater.IsDue(_agentTarget, _policy, now, Timings.ScheduleSpread))
+            await UpdateAgentAsync(_agentTarget!, force: false, ct);
+    }
+
+    /// <summary>Installs the server's agent version; on success sends the event and exits so systemd starts the new binary.</summary>
+    private async Task<CommandOutcome> UpdateAgentAsync(string target, bool force, CancellationToken ct)
+    {
+        var result = await updater.UpdateAsync(target, force, ct);
+        if (result.Event is { } e) Enqueue(e);
+        if (result.Success && updater.Pending is not null)
+        {
+            // Give the command acknowledgement a moment to go out, then the event, then restart.
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), CancellationToken.None);
+                try { await FlushOutboxAsync(CancellationToken.None); }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { logger.LogDebug("Update event deferred: {Message}", ex.Message); }
+                lifetime.StopApplication();
+            }, CancellationToken.None);
+        }
+        return new(result.Success, result.Message);
     }
 
     /// <summary>
@@ -403,6 +445,10 @@ public sealed class Supervisor(
                 return await SshKeyAsync(cmd, ct);
             case AgentCommandTypes.Reboot:
                 return await RebootAsync(cmd, ct);
+            case AgentCommandTypes.AgentUpdate:
+                if (_agentTarget is null) return new(false, "The server offers no agent build to update to (a development server, or its agent binaries are missing).");
+                if (!_runningJobs.IsEmpty) return new(false, $"Busy with {string.Join(", ", _runningJobs.Keys)}; try again when that finishes.");
+                return await UpdateAgentAsync(_agentTarget, cmd.Payload.GetValueOrDefault("force") == "true", ct);
             default:
                 return new(false, $"Unknown command '{cmd.Type}' (agent {AgentInfo.Version})");
         }

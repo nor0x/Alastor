@@ -90,6 +90,14 @@ public sealed record SecurityEvent
 /// <summary>Well-known values for <see cref="SecurityEvent.Kind"/>. Tools may add their own under their prefix.</summary>
 public static class EventKinds
 {
+    // The agent itself
+    /// <summary>The agent downloaded and installed a newer version of itself and is restarting into it.</summary>
+    public const string AgentUpdating = "agent.updating";
+    /// <summary>The new agent version started and reached the server.</summary>
+    public const string AgentUpdated = "agent.updated";
+    /// <summary>A self-update failed before the swap, or the new version didn't come up and the old one was restored.</summary>
+    public const string AgentUpdateFailed = "agent.update-failed";
+
     // Banning (fail2ban, CrowdSec)
     public const string BanAdded = "ban.added";
     public const string BanRemoved = "ban.removed";

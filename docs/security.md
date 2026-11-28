@@ -21,7 +21,9 @@ Alastor shouldn't add exposure to the machine it runs on.
   and unused mirrors, and compacts SQLite.
 
 Agents refuse plain HTTP unless enrolled with `--insecure` (loopback and Tailscale addresses excepted: WireGuard
-already encrypts those), and support certificate pinning (`--pin <sha256>`) for self-signed servers. The installer
+already encrypts those), and support certificate pinning (`--pin <sha256>`) for self-signed servers. Agents update
+themselves only from their own server, over that same connection, and only after the binary matches the server's
+checksum and runs; a version that doesn't come up is rolled back. The installer
 opens nothing new by default; see [who can reach it](install.md#who-can-reach-it).
 
 How each secret is stored (passwords, sessions, enrollment tokens, agent credentials, API keys), the exact headers,

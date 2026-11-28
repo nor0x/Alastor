@@ -124,6 +124,7 @@ public static class HostEndpoints
                 "scan-rootkits" => (AgentCommandTypes.RunJob, Alastor.Core.Malware.RkhunterIntegration.ScanJob),
                 "accept-rootkits" => (AgentCommandTypes.RunJob, Alastor.Core.Malware.RkhunterIntegration.AcceptJob),
                 "reboot" => (AgentCommandTypes.Reboot, null),
+                "update-agent" => (AgentCommandTypes.AgentUpdate, null),
                 _ => ((string?)null, (string?)null),
             };
             if (type is null) return Results.Problem($"Unknown action '{action}'.", statusCode: 400);
