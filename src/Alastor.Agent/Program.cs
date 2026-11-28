@@ -82,7 +82,15 @@ if (config.ServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &
     return 3;
 }
 
-var builder = Host.CreateApplicationBuilder(args);
+// systemd starts the agent in "/". With that as the content root and config reloading on, the host watches
+// appsettings.json through a recursive inotify watch over the whole filesystem, set up before READY is sent: on a
+// host with many files that outlasts systemd's start timeout. The agent reads no appsettings, so nothing is watched.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory,
+    Configuration = new ConfigurationManager { ["hostBuilder:reloadConfigOnChange"] = "false" },
+});
 builder.Services.AddSystemd();
 // The newest lines also go to the server with each heartbeat, for the host's Agent log tab.
 var logBuffer = new LogBuffer(500);

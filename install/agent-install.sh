@@ -121,6 +121,9 @@ Wants=network-online.target
 [Service]
 # Root is required: the agent installs and configures fail2ban, firewall and update tooling.
 Type=notify
+# Not "/": as the content root it makes .NET watch the whole filesystem for config changes before signalling READY.
+WorkingDirectory=/usr/local/bin
+Environment=DOTNET_hostBuilder__reloadConfigOnChange=false
 ExecStart=$BIN run
 Restart=always
 RestartSec=10
