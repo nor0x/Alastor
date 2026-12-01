@@ -30,7 +30,8 @@
 #   --binary PATH        install this alastor-server binary instead of downloading one
 #   --agent-dir DIR      take alastor-agent-linux-{x64,arm64} from DIR instead of downloading them
 #   --uninstall          remove the service and binaries; keeps data and settings
-#   --purge              with --uninstall: also delete the database and settings
+#   --purge              with --uninstall: also delete the database and settings, and the agent on this machine
+#                        when it reports to this server (--with-agent)
 #
 # Environment:
 #   ALASTOR_REPO             GitHub repository to download releases from (default nor0x/Alastor)
@@ -346,6 +347,21 @@ EOF
 }
 
 do_uninstall() {
+  # Decided before server.env goes: an agent here that reports to this server (--with-agent) has nothing to report to
+  # once the server is gone.
+  local agent=0 own_agent=0
+  if [ -f /etc/systemd/system/alastor-agent.service ]; then
+    agent=1
+    local agent_url this_url
+    agent_url="$(sed -n 's/.*"serverUrl": *"\([^"]*\)".*/\1/p' "$AGENT_CONFIG" 2>/dev/null | head -n1)"
+    agent_url="${agent_url%/}"
+    this_url="$(env_get ALASTOR_PUBLICURL)"
+    if [ -n "$agent_url" ] && { [ "$agent_url" = "${this_url%/}" ] \
+        || [ "$agent_url" = "http://$(reach_host "$(env_host)"):$(env_port)" ]; }; then
+      own_agent=1
+    fi
+  fi
+
   step "Removing Alastor server"
   if serve_managed; then
     tailscale serve --https=443 off >/dev/null 2>&1 || warn "Could not turn off tailscale serve on port 443; check: tailscale serve status"
@@ -368,6 +384,29 @@ do_uninstall() {
   else
     ok "Removed. Data kept in $DATA_DIR and settings in $CONF_DIR (use --uninstall --purge to delete them)."
   fi
+
+  [ "$agent" -eq 1 ] || return 0
+  if [ "$1" -eq 1 ] && [ "$own_agent" -eq 1 ]; then
+    # Its enrollment went with the database, so it could never report again.
+    uninstall_local_agent
+  else
+    local why="it reports to another server"
+    [ "$own_agent" -eq 1 ] && why="it reports to this server and reconnects if you reinstall it with its data"
+    warn "The agent on this machine stays installed ($why). To remove it too:"
+    warn "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install/agent-install.sh | sudo bash -s -- --uninstall"
+  fi
+}
+
+# Same steps as `agent-install.sh --uninstall`, which this machine can no longer download from its own server.
+uninstall_local_agent() {
+  step "Removing the Alastor agent on this machine"
+  systemctl disable --now alastor-agent 2>/dev/null || true
+  # Removes only what the agent manages; the tools themselves stay installed.
+  [ -x /usr/local/bin/alastor-agent ] && /usr/local/bin/alastor-agent uninstall || true
+  rm -f /etc/systemd/system/alastor-agent.service /usr/local/bin/alastor-agent /usr/local/bin/alastor
+  rm -rf /etc/alastor-agent /var/lib/alastor-agent
+  systemctl daemon-reload
+  ok "Removed, with the alastor command."
 }
 
 setup_caddy() {
