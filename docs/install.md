@@ -71,8 +71,8 @@ curl -fsSL https://alastor.example.com/install/agent.sh | sudo bash -s -- --serv
 Run either script again to upgrade; settings, data and enrollment are kept. `--uninstall` removes the server or agent
 (`--uninstall --purge` also deletes the server's database). `--help` lists all options.
 
-**Upgrade the server; agents follow.** The server installer bundles the agent of the same version, and enrolled agents
-update themselves to it: on `agent.updateSchedule` (default `every 1h`, offset per host by `agent.scheduleSpread`), or
+**Upgrade the server; agents follow.** The server installer bundles the agent of the same version. An agent on the
+server's own machine that reports to it is upgraded in the same run. Other enrolled agents update themselves to it: on `agent.updateSchedule` (default `every 1h`, offset per host by `agent.scheduleSpread`), or
 right away with **Update agent** on the host page, or for many hosts from *Hosts → Agent outdated*. The agent downloads
 the binary from your server, checks it against the server's `SHA256SUMS` and that it runs and reports the expected
 version, keeps the old binary as `alastor-agent.prev`, and restarts. If the new version keeps crashing, or can't talk to

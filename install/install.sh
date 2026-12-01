@@ -305,12 +305,15 @@ EOF
 
   local agent_url; agent_url="$([ "$mode" = domain ] && echo "$public_url" || echo "$api")"
   if [ "$upgrade" -eq 1 ]; then repoint_local_agent "$agent_url" "$rid"; fi
-  if [ "$with_agent" -eq 1 ]; then
-    if [ -n "$password" ]; then
-      install_local_agent "$agent_url" "$api" "$password"
-    elif [ ! -f "$AGENT_CONFIG" ]; then
-      warn "--with-agent on an upgrade needs a token: create one under Settings → Enrollment and run the command it shows."
-    fi
+  if [ "$with_agent" -eq 1 ] && [ -n "$password" ]; then
+    install_local_agent "$agent_url" "$api" "$password"
+  elif [ -f "$AGENT_CONFIG" ]; then
+    # An agent here that reports to this server comes along with the upgrade (agents before 0.0.2 can't update
+    # themselves). One that reports elsewhere is left alone.
+    upgrade_local_agent "$agent_url" "$api" \
+      || { [ "$with_agent" -eq 0 ] || warn "The agent on this machine reports to another server; left as it is."; }
+  elif [ "$with_agent" -eq 1 ]; then
+    warn "This machine has no enrolled agent ($AGENT_CONFIG is missing). Create a token under Settings → Enrollment and run the command it shows here."
   fi
 
   printf '\n\033[1;32m✔ Alastor server %s\033[0m (%s)\n\n' "$([ "$upgrade" -eq 1 ] && echo upgraded || echo installed)" "$version"
@@ -491,6 +494,21 @@ allow_tailnet_port() {
   elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     warn "firewalld is active: if tailnet peers cannot reach port $1, allow it for the zone of tailscale0."
   fi
+}
+
+# upgrade_local_agent URL API: re-run this server's agent installer for the enrolled agent here, which keeps its
+# enrollment. Returns 1 without doing anything when the agent reports to another server.
+upgrade_local_agent() {
+  local url="${1%/}" api="$2" reports_to
+  reports_to="$(sed -n 's/.*"serverUrl": *"\([^"]*\)".*/\1/p' "$AGENT_CONFIG" | head -n1)"
+  [ "${reports_to%/}" = "$url" ] || return 1
+  step "Upgrading the agent on this machine"
+  local args=(--server "$url")
+  # Agents from before plain HTTP over loopback and the tailnet was accepted still need --insecure for it.
+  [ "${url#http://}" != "$url" ] && args+=(--insecure)
+  curl -fsSL "$api/install/agent.sh" | bash -s -- "${args[@]}" \
+    || warn "The agent on this machine was not upgraded; run: curl -fsSL $api/install/agent.sh | sudo bash -s -- --server $url"
+  return 0
 }
 
 # install_local_agent URL API PASSWORD: enroll this machine with the server at URL. API is the address the server is
