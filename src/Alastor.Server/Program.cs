@@ -282,6 +282,7 @@ app.MapIssueEndpoints();
 app.MapAccessEndpoints();
 app.MapIntegrityEndpoints();
 app.MapSoftwareEndpoints();
+app.MapProcessEndpoints();
 app.MapStorageEndpoints();
 app.MapSystemEndpoints();
 app.MapHub<AgentHub>("/hubs/agent");

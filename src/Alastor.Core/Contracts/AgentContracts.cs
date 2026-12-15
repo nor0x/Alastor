@@ -153,13 +153,19 @@ public static class AgentCommandTypes
     /// <c>force</c>=<c>true</c> to retry a version that rolled back, or reinstall the same version.
     /// </summary>
     public const string AgentUpdate = "agent-update";
+
+    /// <summary>
+    /// Record processes for a few seconds (a top-style view). Payload: <c>seconds</c> (1–60). Runs off the heartbeat loop;
+    /// the <see cref="Alastor.Core.Processes.ProcessSample"/> comes back in <see cref="AgentCommandResult.Detail"/>.
+    /// </summary>
+    public const string ProcessSample = "process-sample";
 }
 
 public sealed record AgentCommand(Guid Id, string Type, IReadOnlyDictionary<string, string> Payload, DateTime CreatedAtUtc);
 
 public sealed record AgentCommandResult(bool Success, string Message)
 {
-    /// <summary>Structured output for commands that have some (a package dry run), as JSON.</summary>
+    /// <summary>Structured output for commands that have some (a package dry run, a process sample), as JSON.</summary>
     public string? Detail { get; init; }
 }
 
@@ -195,4 +201,5 @@ public static class AgentHubMethods
 [JsonSerializable(typeof(PendingAgentUpdate))]
 [JsonSerializable(typeof(Alastor.Core.Software.PackagePlan))]
 [JsonSerializable(typeof(Alastor.Core.Software.PackageActionResult))]
+[JsonSerializable(typeof(Alastor.Core.Processes.ProcessSample))]
 public sealed partial class AgentJsonContext : JsonSerializerContext;

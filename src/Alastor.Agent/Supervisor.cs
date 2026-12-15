@@ -13,6 +13,7 @@ using Alastor.Core.Logging;
 using Alastor.Core.Net;
 using Alastor.Core.Platform;
 using Alastor.Core.Policy;
+using Alastor.Core.Processes;
 using Alastor.Core.Software;
 using Alastor.Core.Storage;
 using System.Text.Json;
@@ -390,6 +391,11 @@ public sealed class Supervisor(
         var bansTouched = false;
         foreach (var cmd in commands)
         {
+            if (cmd.Type == AgentCommandTypes.ProcessSample)
+            {
+                StartProcessSample(cmd, ct);
+                continue;
+            }
             CommandOutcome outcome;
             try
             {
@@ -452,6 +458,46 @@ public sealed class Supervisor(
             default:
                 return new(false, $"Unknown command '{cmd.Type}' (agent {AgentInfo.Version})");
         }
+    }
+
+    private const string ProcessSampleJob = "processes.sample";
+
+    /// <summary>
+    /// A process sample takes as long as it records (up to a minute), so it runs off the heartbeat loop and reports its own
+    /// result; heartbeats and other commands carry on meanwhile. One at a time.
+    /// </summary>
+    private void StartProcessSample(AgentCommand cmd, CancellationToken ct)
+    {
+        var seconds = int.TryParse(cmd.Payload.GetValueOrDefault("seconds"), out var s) ? s : ProcessSampler.DefaultSeconds;
+        var busy = !_runningJobs.TryAdd(ProcessSampleJob, true);
+        _ = Task.Run(async () =>
+        {
+            CommandOutcome outcome;
+            try
+            {
+                if (busy) outcome = new(false, "Another process recording is still running on this host");
+                else
+                {
+                    var sample = await new ProcessSampler(time: time).SampleAsync(seconds, ct);
+                    outcome = new(true, $"Recorded {sample.ProcessCount} processes for {sample.DurationSeconds:0.#} s")
+                    {
+                        Detail = JsonSerializer.Serialize(sample, AgentJsonContext.Default.ProcessSample),
+                    };
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Process sample {Id} failed", cmd.Id);
+                outcome = new(false, ex.Message);
+            }
+            finally
+            {
+                if (!busy) _runningJobs.TryRemove(ProcessSampleJob, out _);
+            }
+            logger.LogInformation("Command {Type} {Payload}: {Result}", cmd.Type, string.Join(",", cmd.Payload.Values), outcome.Message);
+            try { await server.ReportCommandAsync(cmd.Id, new AgentCommandResult(outcome.Success, outcome.Message) { Detail = outcome.Detail }, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning("Couldn't report process sample {Id}: {Message}", cmd.Id, ex.Message); }
+        }, ct);
     }
 
     /// <summary>

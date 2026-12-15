@@ -25,6 +25,7 @@
   import HostSshKeys from '../lib/HostSshKeys.svelte';
   import HostIntegrity from '../lib/HostIntegrity.svelte';
   import HostLog from '../lib/HostLog.svelte';
+  import HostProcesses from '../lib/HostProcesses.svelte';
   import { exposureLook, isExposed } from '../lib/network';
   import { indexTone } from '../lib/hardening';
   import { diskTone } from '../lib/storage';
@@ -43,8 +44,10 @@
 
   let { id }: { id: string } = $props();
 
-  type Tab = 'overview' | 'baseline' | 'hardening' | 'network' | 'keys' | 'updates' | 'software' | 'storage' | 'vulnerabilities' | 'malware' | 'integrity' | 'events' | 'bans' | 'policy' | 'commands' | 'logs';
-  const tabs: [Tab, string][] = [['overview', 'Overview'], ['baseline', 'Baseline'], ['hardening', 'Hardening'], ['network', 'Network'], ['keys', 'SSH keys'], ['updates', 'Updates'], ['software', 'Software'], ['storage', 'Storage'], ['vulnerabilities', 'CVEs'], ['malware', 'Malware'], ['integrity', 'Integrity'], ['events', 'Events'], ['bans', 'Bans'], ['policy', 'Policy'], ['commands', 'Commands'], ['logs', 'Agent log']];
+  type Tab = 'overview' | 'processes' | 'baseline' | 'hardening' | 'network' | 'keys' | 'updates' | 'software' | 'storage' | 'vulnerabilities' | 'malware' | 'integrity' | 'events' | 'bans' | 'policy' | 'commands' | 'logs';
+  const allTabs: [Tab, string][] = [['overview', 'Overview'], ['processes', 'Processes'], ['baseline', 'Baseline'], ['hardening', 'Hardening'], ['network', 'Network'], ['keys', 'SSH keys'], ['updates', 'Updates'], ['software', 'Software'], ['storage', 'Storage'], ['vulnerabilities', 'CVEs'], ['malware', 'Malware'], ['integrity', 'Integrity'], ['events', 'Events'], ['bans', 'Bans'], ['policy', 'Policy'], ['commands', 'Commands'], ['logs', 'Agent log']];
+  // Recording processes is an admin action, and command lines can carry secrets, so read-only keys don't get the tab.
+  const tabs = $derived(allTabs.filter(([t]) => t !== 'processes' || canWrite()));
   const tab = $derived((new URLSearchParams(route.search).get('tab') as Tab) || 'overview');
 
   let host = $state<HostDetail | null>(null);
@@ -461,6 +464,8 @@
         </section>
       </div>
     </div>
+  {:else if tab === 'processes'}
+    <HostProcesses hostId={id} hostName={s.name} isOnline={s.isOnline} />
   {:else if tab === 'baseline'}
     <HostBaseline hostId={id} groupId={s.groupId} groupName={s.groupName} isOnline={s.isOnline} />
   {:else if tab === 'hardening'}

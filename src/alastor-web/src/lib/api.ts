@@ -609,6 +609,46 @@ export interface PackagePlanResult {
   plan: PackagePlan | null;
 }
 
+/** One process over an on-demand recording. CPU like top: 100 = one full core. */
+export interface ProcessInfo {
+  pid: number;
+  pPid: number;
+  user: string;
+  name: string;
+  command: string;
+  state: string;
+  threads: number;
+  cpuPercent: number;
+  cpuPeakPercent: number;
+  rssBytes: number;
+  rssPeakBytes: number;
+  memoryPercent: number;
+  readBytesPerSec: number;
+  writeBytesPerSec: number;
+}
+
+export interface ProcessSample {
+  startedAtUtc: string;
+  durationSeconds: number;
+  cpuCount: number;
+  memoryTotalBytes: number;
+  processCount: number;
+  /** Whole-host CPU %, one value per second. */
+  cpuSeries: number[];
+  ioAvailable: boolean;
+  processes: ProcessInfo[];
+}
+
+export interface ProcessSampleResult {
+  commandId: string;
+  status: CommandStatus;
+  message: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  seconds: number;
+  sample: ProcessSample | null;
+}
+
 export interface FleetSoftwareRow {
   name: string;
   hosts: number;

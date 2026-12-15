@@ -10,6 +10,8 @@ dashboard. Live updates use SignalR, with polling when the hub is unreachable.
 - **Hosts:** a table or a grid of host cards (OS, kernel, IPs, uptime, usage and posture), and host detail with live
   metrics, a capability matrix, events, bans and commands. Reboot a host from the dashboard (in one minute, with a
   warning to logged-in users).
+- **Top processes:** on demand, record a host's processes for 5, 10 or 30 seconds and see the busiest by CPU (average
+  and peak), memory and disk I/O, like `top`. Nothing is recorded until you click Record.
 - **Charts:** events per day by severity, ban activity per hour, a host × area posture matrix, and 30/90/365-day trends
   of baseline score, CVEs, exploited CVEs and pending updates from daily posture snapshots.
 - **Issues:** open problems per host (public SSH, exploited CVEs, malware, failing checks, tools down, …) that resolve on

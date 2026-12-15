@@ -143,6 +143,7 @@ Cookie-authenticated writes must also send `X-Alastor-Request: 1` (CSRF guard on
 | `POST /api/hosts/{id}/software/{upgrade\|remove}` `{package}` | A | upgrade or uninstall one package (a `package-action` command, audited) |
 | `GET /api/software?all` · `GET /api/software/{name}/hosts` · `POST /api/software/upgrade` `{package, hostIds}` | R · R · A | packages across the fleet with version spread, outdated and vulnerable host counts · the hosts that have one · upgrade it on several hosts |
 | `GET /api/hosts/{id}/storage` | R | filesystems, the folder tree, the biggest files, the cleanups that apply (with size, risk and the command to run by hand), the last cleanup and one still running |
+| `POST /api/hosts/{id}/processes/sample` `{seconds}` · `GET …/processes/{commandId}` · `GET …/processes/latest` | A | record the host's processes for 1–60 s (a `process-sample` command; 409 while offline) · its result · the last successful recording (204 if none). Admin-only, reads included, because command lines can carry secrets |
 | `POST /api/hosts/{id}/storage/cleanup` `{cleanup, confirm?}` | A | run one cleanup by id (a `storage-cleanup` command, audited); destructive ones need `confirm` = the host name |
 | `GET /api/storage` · `POST /api/storage/cleanup` `{cleanup, hostIds, confirm?}` | R · A | every host by root disk usage with what it can free, plus the cleanup catalog · one cleanup on every selected host it applies to (destructive: `confirm` = `delete`) |
 | `GET /api/hosts/{id}/vulnerabilities` | R | every finding (package, installed → fixed, severity, CVSS, KEV flag, accepted), scanner and database info, ignored-package counts |
@@ -489,6 +490,18 @@ server is unreachable. The server stores the latest report per host and kind, pl
   name typed (`delete` for several hosts). Events: `storage.cleaned` (Info), `storage.cleanup-failed` (Medium).
 * **Disk almost full.** The server watches the root filesystem in every heartbeat: crossing 90% (and 95%) raises
   `storage.low` (Medium, then High) once, and the `storage.low` issue stays open while it is that full.
+
+## 5c-3. Processes: an on-demand top
+
+* **Only when asked.** Nothing about processes is collected on a schedule. The Processes tab queues `process-sample`
+  `{seconds}` (1–60, default 5); the agent records off the heartbeat loop, so heartbeats and other commands carry on,
+  one recording at a time, and posts the result itself.
+* **Recording.** `ProcessSampler` reads `/proc/stat` and every `/proc/[pid]/{stat,status,cmdline,io}` once a second.
+  A process is (pid, start time), so a reused pid isn't mixed up. CPU is its share of the total ticks times the core
+  count, as in top (100 % = one core), averaged over the recording with the busiest second as the peak; memory is
+  RSS; disk I/O is the change in `read_bytes`/`write_bytes` per second. Only the busiest 25 by CPU, 25 by memory and
+  10 by I/O are sent, with command lines cut to 200 characters, so the result stays far under the 64 KB command
+  detail limit. It is stored only as that command's `ResultDetail`; `GET …/processes/latest` returns the newest one.
 
 ## 5d. Vulnerability scans (Trivy / Grype)
 
